@@ -1,0 +1,22 @@
+# 即時繁中字幕 電腦版（Windows）
+
+電腦正在播放的**任何聲音**（瀏覽器、PotPlayer、VLC、LINE 通話、遊戲…）自動上**台灣繁體中文字幕**。
+
+- 辨識：[SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（透過 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)），中／英／日／韓／粵，自動判斷語言
+- 翻譯：Meta [NLLB-200](https://huggingface.co/facebook/nllb-200-distilled-600M)（CTranslate2 int8），英日韓 → 繁中，再用 OpenCC 轉台灣用語
+- 全部在電腦上執行，不上傳、免費、不限次數
+- 一次一句、一定一行，可中文＋原文雙語；三種字型、字級、底色、點擊穿透
+- 快捷鍵 **Ctrl + Alt + Z** 開／關字幕；工作列「字」圖示
+- 字幕紀錄可匯出 TXT／SRT
+
+## 使用
+
+1. 到 [Releases](../../releases/latest) 下載 `LiveSubtitlePC.zip`，解壓縮後執行 `LiveSubtitle.exe`
+2. 第一次按「下載模型」（約 860MB）
+3. 按「開始上字幕」或 Ctrl + Alt + Z
+
+> Windows 可能跳出「Windows 已保護您的電腦」：按「其他資訊 → 仍要執行」（本程式未購買程式碼簽章）。
+
+## 授權
+
+程式碼 GPLv3。簡繁字典來自 OpenCC（Apache 2.0）。SenseVoice 模型依其授權；NLLB-200 模型為 CC-BY-NC 4.0（**限非商業使用**），模型於第一次使用時另行下載，不包含在本程式內。© 2026 steve19860004

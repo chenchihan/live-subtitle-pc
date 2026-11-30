@@ -1,0 +1,76 @@
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Install
+        run: pip install sherpa-onnx ctranslate2 sentencepiece "numpy<2.3"
+      - name: Download models
+        run: |
+          set -e
+          M=~/LiveSubtitlePC/models
+          mkdir -p $M/asr $M/mt /tmp/wavs
+          SV=https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main
+          curl -fsSL -o $M/asr/tokens.txt $SV/tokens.txt
+          curl -fsSL -o $M/asr/model.int8.onnx $SV/model.int8.onnx
+          for w in en ja ko zh; do curl -fsSL -o /tmp/wavs/$w.wav $SV/test_wavs/$w.wav || true; done
+          MT=https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8/resolve/main
+          for f in config.json shared_vocabulary.txt sentencepiece.bpe.model model.bin; do curl -fsSL -o $M/mt/$f $MT/$f; done
+      - name: End-to-end test
+        env: { LOCALAPPDATA: /home/runner }
+        run: python tests/e2e.py /tmp/wavs
+
+  build:
+    runs-on: windows-latest
+    needs: e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Install
+        run: pip install -r requirements.txt
+      - name: Fetch VAD model
+        shell: bash
+        run: curl -fsSL -o assets/silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+      - name: Build exe
+        shell: bash
+        run: |
+          python -m PyInstaller --noconfirm --windowed --name LiveSubtitle --icon assets/icon.ico \
+            --add-data "assets;assets" --collect-all sherpa_onnx --collect-all ctranslate2 \
+            --collect-data soundcard --collect-binaries sentencepiece run.py
+      - name: Self test
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          ./dist/LiveSubtitle/LiveSubtitle.exe --selftest || true
+          cat dist/LiveSubtitle/selftest.log
+          grep -q '^ok' dist/LiveSubtitle/selftest.log
+          rm dist/LiveSubtitle/selftest.log
+      - name: Zip
+        shell: pwsh
+        run: |
+          Copy-Item README.md dist/LiveSubtitle/說明.txt
+          Compress-Archive -Path dist/LiveSubtitle -DestinationPath LiveSubtitlePC.zip
+      - name: Version
+        id: v
+        shell: bash
+        run: echo "ver=$(python -c 'import re;print(re.search(r"VERSION = \"(.+?)\"", open("app/paths.py",encoding="utf-8").read()).group(1))')" >> $GITHUB_OUTPUT
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.ver }}-build${{ github.run_number }}
+          name: 即時繁中字幕 電腦版 v${{ steps.v.outputs.ver }}（build ${{ github.run_number }}）
+          make_latest: true
+          files: LiveSubtitlePC.zip
+          body: |
+            Windows 10／11 64 位元。下載 LiveSubtitlePC.zip → 解壓縮 → 執行 LiveSubtitle.exe。
+            第一次使用請在程式內按「下載模型」（約 860MB）。

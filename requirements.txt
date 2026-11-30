@@ -1,0 +1,7 @@
+PySide6-Essentials>=6.8
+sherpa-onnx>=1.12
+ctranslate2>=4.5
+sentencepiece>=0.2
+soundcard==0.4.6
+numpy<2.3
+pyinstaller>=6.11

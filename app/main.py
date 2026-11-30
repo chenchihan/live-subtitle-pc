@@ -1,0 +1,459 @@
+"""即時繁中字幕 電腦版：電腦播放的任何聲音 → SenseVoice 辨識 → NLLB 翻成台灣繁中 → 置頂字幕。"""
+import os
+import queue
+import sys
+import threading
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGroupBox,
+                               QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+                               QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider,
+                               QSystemTrayIcon, QVBoxLayout, QWidget)
+
+from . import hotkey, models, s2t, transcript
+from .audio import LoopbackCapture
+from .config import LANG_LABEL, Config
+from .overlay import FONTS, SubtitleWindow
+from .paths import APP_NAME, EXPORT_DIR, VERSION, asset
+from .translate import Translator, lang_of
+
+
+class Bridge(QObject):
+    """背景執行緒 → UI 執行緒"""
+    live = Signal(str, str)
+    final = Signal(str, str, bool)
+    notice = Signal(str)
+    toggle = Signal()
+    state = Signal()
+
+
+class Controller:
+    def __init__(self, app):
+        self.cfg = Config()
+        self.app = app
+        self.b = Bridge()
+        self.sub = SubtitleWindow(self.cfg)
+        self.b.live.connect(self.sub.live)
+        self.b.final.connect(self.sub.sentence)
+        self.b.notice.connect(self.sub.notice)
+        self.b.toggle.connect(self.toggle)
+        self.running = False      # 字幕顯示中
+        self.alive = False        # 引擎已載入（暫停中也算）
+        self.paused = False
+        self.trans = None
+        self.cap = None
+        self.asr = None
+        self.tq = queue.Queue()
+        self.latest_live = None
+        self.live_seq = 0
+        self.log = transcript.Transcript()
+        self.downloader = models.Downloader()
+        threading.Thread(target=self._translate_worker, daemon=True).start()
+        if self.cfg["hotkey"]:
+            hotkey.start(lambda: self.b.toggle.emit())
+
+    # ---------- 開關 ----------
+    def toggle(self):
+        if self.running:
+            self.pause()
+        elif self.alive:
+            self.resume()
+        else:
+            self.start()
+
+    def start(self):
+        if not models.all_ready():
+            self.panel.show_normal()
+            QMessageBox.information(self.panel, APP_NAME, "第一次使用請先按「下載模型」（約 860MB），下載完成後就能開字幕。")
+            return
+        self.sub.show()
+        self.sub.notice("字幕啟動中…")
+        self.alive = self.running = True
+        self.paused = False
+        self.log.begin(self.cfg["record"])
+
+        def boot():
+            try:
+                if self.trans is None:
+                    self.b.notice.emit("載入翻譯模型中…")
+                    t = Translator()
+                    t.load()
+                    self.trans = t
+                from .asr import Recognizer
+                self.asr = Recognizer(self.cfg, self._on_live, self._on_final, self.b.notice.emit)
+                self.asr.start()
+                self.cap = LoopbackCapture(self.asr.feed, self.b.notice.emit)
+                self.cap.start()
+            except Exception as e:
+                self.b.notice.emit(f"啟動失敗：{e}")
+            self.b.state.emit()
+
+        threading.Thread(target=boot, daemon=True).start()
+        self.b.state.emit()
+
+    def pause(self):
+        self.running, self.paused = False, True
+        if self.asr:
+            self.asr.paused = True
+        self.sub.hide()
+        self.b.state.emit()
+
+    def resume(self):
+        self.running, self.paused = True, False
+        if self.asr:
+            self.asr.paused = False
+        self.sub.show()
+        self.sub.notice("字幕繼續")
+        self.b.state.emit()
+
+    def stop(self):
+        for x in (self.cap, self.asr):
+            if x:
+                x.stop()
+        self.cap = self.asr = None
+        self.running = self.alive = self.paused = False
+        self.log.end()
+        self.sub.hide()
+        self.b.state.emit()
+
+    # ---------- 辨識 → 翻譯 ----------
+    def _on_live(self, text, tag):
+        self.live_seq += 1
+        self.latest_live = (self.live_seq, text, tag)
+        self.tq.put(("live",))
+
+    def _on_final(self, text, tag, dur):
+        self.live_seq += 1
+        self.latest_live = None
+        self.tq.put(("final", text, tag, dur))
+
+    def _translate_worker(self):
+        while True:
+            job = self.tq.get()
+            try:
+                if job[0] == "live":
+                    lv = self.latest_live
+                    if not lv or lv[0] != self.live_seq or not self.tq.empty():
+                        continue  # 已經有更新的句子，丟掉舊的即時字幕
+                    _, text, tag = lv
+                    lang = lang_of(tag, text, self.cfg["lang"])
+                    zh = self.trans.translate(text, lang) if self.trans else ""
+                    if lv[0] == self.live_seq:
+                        self.b.live.emit("" if lang == "zh" else text, zh)
+                else:
+                    _, text, tag, dur = job
+                    lang = lang_of(tag, text, self.cfg["lang"])
+                    zh = self.trans.translate(text, lang) if self.trans else ""
+                    orig = "" if lang == "zh" else text
+                    self.b.final.emit(orig, zh, True)
+                    self.log.add(orig, zh, dur)
+            except Exception as e:
+                self.b.notice.emit(f"翻譯錯誤：{e}")
+
+
+def make_icon(on=False):
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor("#E0A800") if on else QColor("#3A3A3A"))
+    p.setPen(QColor("white"))
+    p.drawEllipse(3, 3, 58, 58)
+    f = QFont("Microsoft JhengHei UI")
+    f.setPixelSize(34)
+    f.setBold(True)
+    p.setFont(f)
+    p.setPen(QColor("black") if on else QColor("white"))
+    p.drawText(pm.rect(), Qt.AlignCenter, "字")
+    p.end()
+    return QIcon(pm)
+
+
+class Panel(QWidget):
+    def __init__(self, c: Controller):
+        super().__init__()
+        self.c = c
+        c.panel = self
+        cfg = c.cfg
+        self.setWindowTitle(f"{APP_NAME} 電腦版 v{VERSION}")
+        self.setWindowIcon(make_icon(True))
+        self.resize(520, 820)
+        self.setStyleSheet("""
+            QWidget{font-family:'Microsoft JhengHei UI';font-size:14px}
+            QGroupBox{font-weight:bold;color:#B07F00;border:1px solid #ddd;border-radius:10px;margin-top:14px;padding:12px 10px 8px}
+            QGroupBox::title{subcontrol-origin:margin;left:10px;padding:0 4px}
+            QPushButton{padding:8px;border-radius:8px;background:#E9EDF2}
+            QPushButton#main{background:#E0A800;font-size:16px;font-weight:bold;padding:12px}
+            QLabel#hint{color:#666;font-size:12.5px}
+        """)
+        outer = QVBoxLayout(self)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        body = QWidget()
+        v = QVBoxLayout(body)
+        scroll.setWidget(body)
+        outer.addWidget(scroll)
+
+        def hint(t):
+            l = QLabel(t, wordWrap=True, objectName="hint")
+            return l
+
+        # ① 開始
+        g = QGroupBox("① 開始")
+        gl = QVBoxLayout(g)
+        self.status = QLabel()
+        self.btn = QPushButton(objectName="main", clicked=c.toggle)
+        self.stop_btn = QPushButton("完全停止（釋放記憶體）", clicked=c.stop)
+        gl.addWidget(self.status)
+        gl.addWidget(self.btn)
+        gl.addWidget(self.stop_btn)
+        gl.addWidget(hint("快捷鍵：在任何程式按 <b>Ctrl + Alt + Z</b> 開／關字幕；也可以點右下角工作列的「字」圖示。\n"
+                          "字幕條可以用滑鼠拖曳位置。關掉這個視窗會縮到右下角，不會結束程式。"))
+        v.addWidget(g)
+
+        # ② 模型
+        g = QGroupBox("② 模型（第一次需要下載）")
+        gl = QVBoxLayout(g)
+        self.mlabel = QLabel(wordWrap=True)
+        self.bar = QProgressBar()
+        self.dl_btn = QPushButton("下載模型（約 860MB）", clicked=self.download)
+        gl.addWidget(self.mlabel)
+        gl.addWidget(self.bar)
+        gl.addWidget(self.dl_btn)
+        gl.addWidget(hint("辨識：SenseVoice（中／英／日／韓／粵，自動判斷語言）；翻譯：Meta NLLB-200。"
+                          "全部在電腦上執行，不上傳、不限次數。下載中斷再按一次會接續。"))
+        v.addWidget(g)
+
+        # ③ 語言
+        g = QGroupBox("③ 影片語言")
+        gl = QVBoxLayout(g)
+        self.lang_group = QButtonGroup(self)
+        for k in ("auto", "en", "ja", "ko", "zh"):
+            label = {"auto": "自動偵測（英／日／韓／中）", "zh": "中文（簡體、大陸片直接轉繁體）"}.get(k, LANG_LABEL[k])
+            rb = QRadioButton(label)
+            rb.setChecked(cfg["lang"] == k)
+            rb.toggled.connect(lambda on, k=k: on and self.set_restart("lang", k))
+            self.lang_group.addButton(rb)
+            gl.addWidget(rb)
+        v.addWidget(g)
+
+        # ④ 字幕樣式
+        g = QGroupBox("④ 字幕樣式")
+        gl = QVBoxLayout(g)
+        bi = QCheckBox("中文＋原文雙語同步（原文在上，中文在下）", checked=cfg["bilingual"])
+        bi.toggled.connect(lambda x: (cfg.set("bilingual", x), self.preview()))
+        gl.addWidget(bi)
+        gl.addWidget(QLabel("字幕更新方式"))
+        mode = QComboBox()
+        modes = [("smooth", "平穩（推薦）：約 1.5 秒更新、字幕框不縮放"), ("fast", "最快：每 0.6 秒更新"),
+                 ("stable", "講完一句才顯示：最不晃眼")]
+        for k, t in modes:
+            mode.addItem(t, k)
+        mode.setCurrentIndex([k for k, _ in modes].index(cfg["live_mode"]))
+        mode.currentIndexChanged.connect(lambda i: cfg.set("live_mode", modes[i][0]))
+        gl.addWidget(mode)
+        gl.addWidget(QLabel("字型"))
+        font = QComboBox()
+        for name, _, _ in FONTS:
+            font.addItem(name)
+        font.setCurrentIndex(cfg["font"])
+        font.currentIndexChanged.connect(lambda i: (cfg.set("font", i), self.restyle()))
+        gl.addWidget(font)
+        gl.addLayout(self.slider("字級", "size", 18, 60, "px"))
+        gl.addLayout(self.slider("底色深淺", "bg", 0, 90, "%"))
+        lock = QCheckBox("鎖定字幕（滑鼠點擊穿透，不擋操作）", checked=cfg["lock"])
+        lock.toggled.connect(lambda x: (cfg.set("lock", x), self.restyle()))
+        gl.addWidget(lock)
+        row = QHBoxLayout()
+        row.addWidget(QPushButton("預覽字幕樣式", clicked=self.preview))
+        row.addWidget(QPushButton("字幕位置重設", clicked=self.reset_pos))
+        gl.addLayout(row)
+        v.addWidget(g)
+
+        # ⑤ 字幕紀錄
+        g = QGroupBox("⑤ 字幕紀錄")
+        gl = QVBoxLayout(g)
+        rec = QCheckBox("自動記錄字幕（原文＋繁中，可匯出 TXT／SRT）", checked=cfg["record"])
+        rec.toggled.connect(lambda x: cfg.set("record", x))
+        gl.addWidget(rec)
+        self.tlist = QListWidget()
+        self.tlist.setMaximumHeight(130)
+        gl.addWidget(self.tlist)
+        row = QHBoxLayout()
+        for t, k in (("存 TXT", "txt"), ("存 SRT 雙語", "srt2"), ("存 SRT 中文", "srt1")):
+            row.addWidget(QPushButton(t, clicked=lambda _=False, k=k: self.export(k)))
+        gl.addLayout(row)
+        gl.addWidget(QPushButton("打開匯出資料夾", clicked=lambda: (EXPORT_DIR.mkdir(parents=True, exist_ok=True),
+                                                                 os.startfile(str(EXPORT_DIR)))))
+        gl.addWidget(hint("存到「文件 → 即時繁中字幕」。時間從開始字幕起算，SRT 搭配原影片時可能需在播放器調整延遲。"))
+        v.addWidget(g)
+
+        g = QGroupBox("說明")
+        gl = QVBoxLayout(g)
+        gl.addWidget(hint("• 抓的是「電腦正在播放的聲音」：瀏覽器、PotPlayer、VLC、LINE 通話、遊戲都可以。\n"
+                          "• 有些串流平台的影片聲音照樣會被抓到，但請尊重各平台使用規範。\n"
+                          "• 遊戲請用「無邊框視窗」模式，獨佔全螢幕時字幕可能被蓋住。\n"
+                          f"• GPLv3 開源｜簡繁字典 OpenCC｜辨識 SenseVoice｜翻譯 NLLB-200（CC-BY-NC，限非商業使用）"))
+        v.addWidget(g)
+        v.addStretch(1)
+
+        # 工作列圖示
+        self.tray = QSystemTrayIcon(make_icon(False), self)
+        m = QMenu()
+        self.act_toggle = QAction("開始字幕", self, triggered=c.toggle)
+        m.addAction(self.act_toggle)
+        m.addAction(QAction("設定", self, triggered=self.show_normal))
+        m.addSeparator()
+        m.addAction(QAction("結束程式", self, triggered=self.quit))
+        self.tray.setContextMenu(m)
+        self.tray.activated.connect(lambda r: r == QSystemTrayIcon.Trigger and c.toggle())
+        self.tray.setToolTip(APP_NAME)
+        self.tray.show()
+
+        c.b.state.connect(self.refresh)
+        self.timer = QTimer(self, interval=500, timeout=self.refresh_model)
+        self.timer.start()
+        self.refresh()
+        self.refresh_model()
+        self.reload_list()
+
+    def slider(self, label, key, lo, hi, unit):
+        row = QHBoxLayout()
+        lab = QLabel(f"{label}：{self.c.cfg[key]}{unit}")
+        s = QSlider(Qt.Horizontal, minimum=lo, maximum=hi, value=int(self.c.cfg[key]))
+
+        def changed(x):
+            lab.setText(f"{label}：{x}{unit}")
+            self.c.cfg.set(key, x)
+            self.restyle()
+        s.valueChanged.connect(changed)
+        row.addWidget(lab)
+        row.addWidget(s, 1)
+        return row
+
+    def set_restart(self, k, v):
+        self.c.cfg.set(k, v)
+        if self.c.alive:
+            self.c.stop()
+            QTimer.singleShot(300, self.c.start)
+
+    def restyle(self):
+        self.c.sub.restyle()
+
+    def reset_pos(self):
+        self.c.cfg.set("pos", None)
+        self.c.sub.place()
+        self.preview()
+
+    def preview(self):
+        s = self.c.sub
+        s.restyle()
+        s.show()
+        s.sentence("This is how your subtitles will look.", "這是字幕的樣子，一次只會顯示一句")
+        if not self.c.running:
+            QTimer.singleShot(6000, lambda: (not self.c.running) and s.hide())
+
+    def download(self):
+        self.c.downloader.start(lambda ok: None)
+
+    def refresh_model(self):
+        d = self.c.downloader
+        self.mlabel.setText(d.text())
+        ready = models.all_ready()
+        self.dl_btn.setVisible(not ready)
+        self.dl_btn.setEnabled(not d.running)
+        self.bar.setVisible(d.running)
+        if d.total:
+            self.bar.setMaximum(100)
+            self.bar.setValue(int(d.done * 100 / d.total))
+
+    def refresh(self):
+        c = self.c
+        if c.running:
+            self.status.setText(f"● 字幕執行中（{LANG_LABEL[c.cfg['lang']]} → 繁中）")
+            self.btn.setText("暫停字幕（Ctrl+Alt+Z）")
+        elif c.alive:
+            self.status.setText("● 字幕暫停中")
+            self.btn.setText("繼續字幕（Ctrl+Alt+Z）")
+        else:
+            self.status.setText("字幕未開啟")
+            self.btn.setText("開始上字幕（Ctrl+Alt+Z）")
+        self.stop_btn.setVisible(c.alive)
+        self.act_toggle.setText(self.btn.text())
+        self.tray.setIcon(make_icon(c.running))
+        self.reload_list()
+
+    def reload_list(self):
+        self.tlist.clear()
+        for f in transcript.sessions()[:20]:
+            it = QListWidgetItem(transcript.label(f))
+            it.setData(Qt.UserRole, str(f))
+            self.tlist.addItem(it)
+        if self.tlist.count():
+            self.tlist.setCurrentRow(0)
+
+    def export(self, kind):
+        it = self.tlist.currentItem()
+        if not it:
+            QMessageBox.information(self, APP_NAME, "還沒有字幕紀錄")
+            return
+        from pathlib import Path
+        dest = transcript.export(Path(it.data(Qt.UserRole)), kind)
+        QMessageBox.information(self, APP_NAME, f"已存到：\n{dest}")
+
+    def show_normal(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, e):
+        e.ignore()
+        self.hide()
+        self.tray.showMessage(APP_NAME, "已縮到右下角，按 Ctrl+Alt+Z 開關字幕", make_icon(True), 3000)
+
+    def quit(self):
+        self.c.stop()
+        self.tray.hide()
+        QApplication.quit()
+
+
+def selftest():
+    """CI 用：確認所有元件都能載入（結果寫到 selftest.log，用結束碼回報）"""
+    log = os.path.join(os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else ".", "selftest.log")
+    try:
+        _selftest()
+        open(log, "w", encoding="utf-8").write("ok\n")
+        os._exit(0)
+    except BaseException as e:
+        import traceback
+        open(log, "w", encoding="utf-8").write("FAIL\n" + traceback.format_exc())
+        os._exit(1)
+
+
+def _selftest():
+    import ctranslate2  # noqa
+    import sentencepiece  # noqa
+    import sherpa_onnx  # noqa
+    import soundcard  # noqa
+    assert s2t.convert("视频软件") == "影片軟體", s2t.convert("视频软件")
+    assert os.path.exists(asset("silero_vad.onnx"))
+    app = QApplication.instance() or QApplication(sys.argv)
+    w = SubtitleWindow(Config())
+    w.sentence("Hello world.", "你好世界")
+    print("selftest ok", ctranslate2.__version__, sherpa_onnx.__file__)
+
+
+def main():
+    if "--selftest" in sys.argv:
+        selftest()
+        return
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    c = Controller(app)
+    p = Panel(c)
+    p.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
