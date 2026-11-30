@@ -26,6 +26,15 @@ jobs:
           for w in en ja ko zh; do curl -fsSL -o /tmp/wavs/$w.wav $SV/test_wavs/$w.wav || true; done
           MT=https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8/resolve/main
           for f in config.json shared_vocabulary.txt sentencepiece.bpe.model model.bin; do curl -fsSL -o $M/mt/$f $MT/$f; done
+      - name: Compare translation quality (info only)
+        continue-on-error: true
+        run: |
+          B=https://huggingface.co/JustFrederik/nllb-200-distilled-1.3B-ct2-int8/resolve/main
+          mkdir -p /tmp/nllb13
+          for f in config.json shared_vocabulary.txt sentencepiece.bpe.model model.bin; do curl -fsSL -o /tmp/nllb13/$f $B/$f || true; done
+          ls -la /tmp/nllb13
+          python tests/compare.py ~/LiveSubtitlePC/models/mt /tmp/nllb13
+
       - name: End-to-end test
         env: { LOCALAPPDATA: /home/runner }
         run: python tests/e2e.py /tmp/wavs
