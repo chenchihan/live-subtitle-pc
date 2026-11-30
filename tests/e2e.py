@@ -64,20 +64,41 @@ for wav in sorted(Path(sys.argv[1]).glob("*.wav")):
     assert text.strip(), wav.name
 print("whisper ok")
 
-# 讀畫面字幕：RapidOCR 讀出畫面上的日文／英文字幕
+# 讀畫面字幕準確度：模擬 1080p 影片上的字幕（雜亂背景＋半透明黑底白字），字元正確率要 ≥ 90% 才算過
+import difflib  # noqa: E402
 import subprocess  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 from app.screen import make_engine  # noqa: E402
-font = subprocess.run(["fc-match", "-f", "%{file}", ":lang=ja"], capture_output=True, text=True).stdout
-for txt, lang in [("今日はとても楽しかったです", "ja"), ("I can't believe we finally made it", "en"),
-                  ("Bonjour, comment allez-vous", "fr"), ("오늘 정말 즐거웠어요", "ko"),
-                  ("Сегодня хорошая погода", "ru")]:
-    img = Image.new("RGB", (1000, 160), (20, 20, 20))
-    ImageDraw.Draw(img).text((40, 50), txt, fill="white", font=ImageFont.truetype(font, 44))
-    (models.MODEL_DIR / "ocr").mkdir(parents=True, exist_ok=True)
-    eng = make_engine(lang, str(models.MODEL_DIR / "ocr"))
-    r = eng(np.array(img))
-    got = "".join(r.txts or [])
-    print("ocr", lang, got, "→", t.translate(got, lang_of("", got, lang)))
-    assert got, lang
+
+font_path = subprocess.run(["fc-match", "-f", "%{file}", ":lang=ja"], capture_output=True, text=True).stdout
+rng = np.random.default_rng(1)
+bg = (rng.random((1080, 1920, 3)) * 255).astype(np.uint8)  # 雜亂背景
+bg = np.array(Image.fromarray(bg).resize((1920, 1080)).resize((96, 54)).resize((1920, 1080), Image.BILINEAR))
+cases = [("今日はとても楽しかったです。また会いましょう", "ja"),
+         ("I can't believe we finally made it here", "en"),
+         ("오늘 정말 즐거웠어요 다음에 또 만나요", "ko"),
+         ("Bonjour, comment allez-vous aujourd'hui", "fr"),
+         ("这个视频的软件质量很好", "zh"),
+         ("Сегодня очень хорошая погода", "ru")]
+(models.MODEL_DIR / "ocr").mkdir(parents=True, exist_ok=True)
+worst = 1.0
+for txt, lang in cases:
+    img = Image.fromarray(bg.copy()).convert("RGBA")
+    ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    f = ImageFont.truetype(font_path, 40)  # YouTube 預設字幕在 1080p 約這個大小
+    w = d.textlength(txt, font=f)
+    x, y = (1920 - w) / 2, 960
+    d.rectangle([x - 10, y - 6, x + w + 10, y + 52], fill=(0, 0, 0, 190))
+    d.text((x, y), txt, fill="white", font=f)
+    frame = np.array(Image.alpha_composite(img, ov).convert("RGB"))
+    crop = frame[900:1060]  # 字幕範圍（和程式一樣：矮範圍放大兩倍）
+    crop = np.repeat(np.repeat(crop, 2, axis=0), 2, axis=1)
+    r = make_engine(lang, str(models.MODEL_DIR / "ocr"))(crop)
+    got = (" " if lang in ("en", "fr", "ru", "ko") else "").join(r.txts or [])
+    norm = lambda s: "".join(c for c in s if c.isalnum()).lower()
+    acc = difflib.SequenceMatcher(None, norm(txt), norm(got)).ratio()
+    worst = min(worst, acc)
+    print(f"ocr {lang} 正確率 {acc:.0%}：{got} → {t.translate(got, lang_of('', got, lang))}")
+assert worst >= 0.9, f"讀畫面字幕正確率太低：{worst:.0%}"
 print("ocr ok")

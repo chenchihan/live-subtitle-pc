@@ -106,11 +106,11 @@ class ScreenReader:
             ox1, oy1 = int(own[2] * W) - box["left"] + mon["left"] + 6, int(own[3] * H) - box["top"] + mon["top"] + 6
             img[max(0, oy0):max(0, oy1), max(0, ox0):max(0, ox1)] = 0
 
-        # 縮小省時間（全畫面掃描時）
+        # 字幕範圍很矮時放大兩倍再辨識（小字比較不會認錯）；全畫面掃描用原解析度
         scale = 1.0
-        if scanning and cw > 1600:
-            img = np.ascontiguousarray(img[::2, ::2])
-            scale = 0.5
+        if not scanning and ch < 140:
+            img = np.ascontiguousarray(np.repeat(np.repeat(img, 2, axis=0), 2, axis=1))
+            scale = 2.0
         h = hash(img[::8, ::8].tobytes())
         if h == self.last_hash:
             self._idle()
@@ -121,7 +121,10 @@ class ScreenReader:
         res = eng(img)
         lines = []
         if res.txts:
-            for txt, bx in zip(res.txts, res.boxes):
+            scores = res.scores or [1.0] * len(res.txts)
+            for txt, bx, sc in zip(res.txts, res.boxes, scores):
+                if sc < 0.6:  # 信心太低的多半是認錯，丟掉
+                    continue
                 xs, ys = [p[0] / scale for p in bx], [p[1] / scale for p in bx]
                 lines.append((txt, min(xs), min(ys), max(xs), max(ys)))
         lines.sort(key=lambda x: x[2])
@@ -164,11 +167,11 @@ class ScreenReader:
             self._idle()
             return
         self.last_read = time.time()
-        stable = key == self.prev_key or scanning
+        stable = key == self.prev_key
         self.prev_key = key
         if key == self.last_emit_key:
             return
-        if not stable and time.time() - self.last_emit < 2.5:
+        if not stable:  # 同一句連續讀到兩次一樣才顯示，避免抓到變到一半的字幕
             return
         self.last_emit_key, self.last_emit = key, time.time()
         self.on_text(text)
