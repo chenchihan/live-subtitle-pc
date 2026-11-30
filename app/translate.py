@@ -72,8 +72,9 @@ class Translator:
             return ""
         with self._lock:
             batch = [[src] + self._sp.encode(p, out_type=str) + ["</s>"] for p, _ in ps]
-            r = self._tr.translate_batch(batch, target_prefix=[["zho_Hant"]] * len(batch), beam_size=4,
+            # 實測：NLLB 輸出「簡體」比直接輸出繁體完整很多（繁體常漏翻），所以先翻簡體再轉台灣繁體
+            r = self._tr.translate_batch(batch, target_prefix=[["zho_Hans"]] * len(batch), beam_size=4,
                                          max_decoding_length=160, repetition_penalty=1.1)
             outs = [tidy(self._sp.decode(x.hypotheses[0][1:])) for x in r]
-        zh = "".join(o + sep for o, (_, sep) in zip(outs, ps) if o).rstrip("。，")
+        zh = "".join(o + ("" if o[-1] in "？！" else sep) for o, (_, sep) in zip(outs, ps) if o).rstrip("。，")
         return s2t.convert(zh)
