@@ -17,7 +17,8 @@ t.load()
 for text, lang in [("How are you doing today? I can't believe we finally made it.", "en"),
                    ("今日はとても楽しかったです。また会いましょう。", "ja"),
                    ("오늘 정말 즐거웠어요. 다음에 또 만나요.", "ko"),
-                   ("这个视频的软件质量很好", "zh")]:
+                   ("这个视频的软件质量很好", "zh"),
+                   ("The tribal chieftain called for the boy and presented him with 50 pieces of gold, and then he left the village forever.", "en")]:
     zh = t.translate(text, lang)
     print(lang, "→", zh)
     assert zh and any("一" <= c <= "鿿" for c in zh), zh
@@ -35,5 +36,5 @@ for wav in sorted(Path(sys.argv[1]).glob("*.wav")):
     rec.decode_stream(s)
     r = s.result
     lang = lang_of(r.lang, r.text, "auto")
-    print(wav.name, r.lang, r.text, "→", t.translate(r.text, lang) if lang != "zh" else "")
+    print(wav.name, r.lang, r.text, "→", t.translate(r.text, lang))
 print("e2e ok")

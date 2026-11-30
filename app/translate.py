@@ -1,4 +1,5 @@
 """NLLB-200（CTranslate2 int8）電腦上離線翻譯：英／日／韓 → 繁體中文，再轉台灣用語。"""
+import re
 import threading
 
 from . import models, s2t
@@ -24,6 +25,29 @@ def lang_of(tag: str, text: str, setting: str) -> str:
     return "en"
 
 
+_SENT = re.compile(r"(?<=[.!?。！？])\s*")
+_CLAUSE = re.compile(r"(?<=[,，、;；])\s*")
+_TRAIL = "。．.，,、；;：: "
+_HALF = {",": "，", "?": "？", "!": "！", ";": "；", ":": "："}
+
+
+def pieces(text: str, lang: str):
+    """NLLB 遇到多句或長句容易漏翻：先按句號切，長句再按逗號切。回傳 [(片段, 後面接的標點)]"""
+    out = []
+    for sent in [x for x in _SENT.split(text.strip()) if x.strip()]:
+        n = len(sent.split()) if lang == "en" else len(sent)
+        parts = [x for x in _CLAUSE.split(sent) if x.strip()] if n > (14 if lang == "en" else 26) else [sent]
+        for i, p in enumerate(parts):
+            out.append((p.strip(), "，" if i < len(parts) - 1 else "。"))
+    return out
+
+
+def tidy(zh: str) -> str:
+    zh = zh.strip().strip(_TRAIL)
+    zh = "".join(_HALF.get(c, c) for c in zh)
+    return re.sub(r"(?<=[\u4e00-\u9fff])\.(?=[\u4e00-\u9fff])", "。", zh)
+
+
 class Translator:
     def __init__(self):
         self._tr = None
@@ -43,10 +67,13 @@ class Translator:
         if lang == "zh":
             return s2t.convert(text)
         src = NLLB.get(lang, "eng_Latn")
+        ps = pieces(text, lang)
+        if not ps:
+            return ""
         with self._lock:
-            toks = [src] + self._sp.encode(text, out_type=str) + ["</s>"]
-            r = self._tr.translate_batch([toks], target_prefix=[["zho_Hant"]], beam_size=2,
-                                         max_decoding_length=200, repetition_penalty=1.1)
-            out = r[0].hypotheses[0][1:]
-            zh = self._sp.decode(out)
+            batch = [[src] + self._sp.encode(p, out_type=str) + ["</s>"] for p, _ in ps]
+            r = self._tr.translate_batch(batch, target_prefix=[["zho_Hant"]] * len(batch), beam_size=4,
+                                         max_decoding_length=160, repetition_penalty=1.1)
+            outs = [tidy(self._sp.decode(x.hypotheses[0][1:])) for x in r]
+        zh = "".join(o + sep for o, (_, sep) in zip(outs, ps) if o).rstrip("。，")
         return s2t.convert(zh)

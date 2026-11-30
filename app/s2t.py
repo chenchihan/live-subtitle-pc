@@ -19,7 +19,7 @@ def _load(name):
 def warm_up():
     global _dicts
     if _dicts is None:
-        _dicts = (_load("s2t.txt"), _load("tw.txt"))
+        _dicts = (_load("s2t.txt"), _load("tw.txt"), _load("custom.txt"))
 
 
 def _apply(d, s):
@@ -42,5 +42,5 @@ def convert(s: str) -> str:
     if not s:
         return s
     warm_up()
-    st, tw = _dicts
-    return _apply(tw, _apply(st, s))
+    st, tw, cu = _dicts
+    return _apply(cu, _apply(tw, _apply(st, s)))
