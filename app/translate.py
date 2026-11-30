@@ -1,20 +1,34 @@
-"""NLLB-200（CTranslate2 int8）電腦上離線翻譯：英／日／韓 → 繁體中文，再轉台灣用語。"""
+"""NLLB-200（CTranslate2 int8）電腦上離線翻譯：20 多種語言 → 繁體中文，再轉台灣用語。"""
 import re
 import threading
 
 from . import models, s2t
 
-NLLB = {"en": "eng_Latn", "ja": "jpn_Jpan", "ko": "kor_Hang"}
+NLLB = {
+    "en": "eng_Latn", "ja": "jpn_Jpan", "ko": "kor_Hang",
+    "fr": "fra_Latn", "de": "deu_Latn", "es": "spa_Latn", "pt": "por_Latn", "it": "ita_Latn",
+    "ru": "rus_Cyrl", "uk": "ukr_Cyrl", "pl": "pol_Latn", "nl": "nld_Latn", "sv": "swe_Latn",
+    "tr": "tur_Latn", "ar": "arb_Arab", "hi": "hin_Deva", "vi": "vie_Latn", "th": "tha_Thai",
+    "id": "ind_Latn", "ms": "zsm_Latn", "tl": "tgl_Latn",
+    # 其他 Whisper 認得、NLLB 也支援的常見語言
+    "fa": "pes_Arab", "he": "heb_Hebr", "el": "ell_Grek", "cs": "ces_Latn", "hu": "hun_Latn",
+    "ro": "ron_Latn", "da": "dan_Latn", "fi": "fin_Latn", "no": "nob_Latn", "bn": "ben_Beng",
+    "ta": "tam_Taml", "ur": "urd_Arab", "my": "mya_Mymr", "km": "khm_Khmr", "lo": "lao_Laoo",
+    "mn": "khk_Cyrl", "ne": "npi_Deva", "si": "sin_Sinh", "sw": "swh_Latn", "ca": "cat_Latn",
+    "bg": "bul_Cyrl", "hr": "hrv_Latn", "sr": "srp_Cyrl", "sk": "slk_Latn",
+}
+NO_SPACE = {"ja", "zh", "th", "lo", "km", "my"}  # 不用空白分詞的語言
 
 
 def lang_of(tag: str, text: str, setting: str) -> str:
-    t = (tag or "").lower()
-    for k in ("ja", "ko", "en"):
-        if k in t:
-            return k
+    t = (tag or "").lower().strip("<|> ")
     if "zh" in t or "yue" in t:
         return "zh"
-    if setting != "auto":
+    if t in NLLB:
+        return t
+    if setting in ("zh", "yue"):
+        return "zh"
+    if setting not in ("auto", "multi"):
         return setting
     if any("぀" <= c <= "ヿ" for c in text):
         return "ja"
@@ -22,6 +36,14 @@ def lang_of(tag: str, text: str, setting: str) -> str:
         return "ko"
     if any("一" <= c <= "鿿" for c in text):
         return "zh"
+    if any("Ѐ" <= c <= "ӿ" for c in text):
+        return "ru"
+    if any("؀" <= c <= "ۿ" for c in text):
+        return "ar"
+    if any("฀" <= c <= "๿" for c in text):
+        return "th"
+    if any("ऀ" <= c <= "ॿ" for c in text):
+        return "hi"
     return "en"
 
 
@@ -35,8 +57,9 @@ def pieces(text: str, lang: str):
     """NLLB 遇到多句或長句容易漏翻：先按句號切，長句再按逗號切。回傳 [(片段, 後面接的標點)]"""
     out = []
     for sent in [x for x in _SENT.split(text.strip()) if x.strip()]:
-        n = len(sent.split()) if lang == "en" else len(sent)
-        parts = [x for x in _CLAUSE.split(sent) if x.strip()] if n > (14 if lang == "en" else 26) else [sent]
+        spaced = lang not in NO_SPACE and lang != "ko"
+        n = len(sent.split()) if spaced else len(sent)
+        parts = [x for x in _CLAUSE.split(sent) if x.strip()] if n > (14 if spaced else 26) else [sent]
         for i, p in enumerate(parts):
             out.append((p.strip(), "，" if i < len(parts) - 1 else "。"))
     return out

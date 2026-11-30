@@ -1,4 +1,4 @@
-"""模型下載（續傳＋鏡像站）：SenseVoice 辨識（約 230MB）、NLLB 翻譯（約 630MB）。"""
+"""模型下載（續傳＋鏡像站）：SenseVoice 辨識（約 230MB）、NLLB 翻譯（約 630MB）、選用 Whisper 多語言辨識（約 375MB）。"""
 import threading
 import urllib.error
 import urllib.request
@@ -13,7 +13,15 @@ GROUPS = {
             ["tokens.txt", "model.int8.onnx"]),
     "mt": ("JustFrederik/nllb-200-distilled-600M-ct2-int8",
            ["config.json", "shared_vocabulary.txt", "sentencepiece.bpe.model", "model.bin"]),
+    "whisper": ("csukuangfj/sherpa-onnx-whisper-small",
+                ["small-tokens.txt", "small-encoder.int8.onnx", "small-decoder.int8.onnx"]),
 }
+BASE = ["asr", "mt"]
+
+
+def needed(lang: str):
+    from .config import need_whisper
+    return BASE + (["whisper"] if need_whisper(lang) else [])
 
 
 def group_dir(g: str) -> Path:
@@ -24,40 +32,49 @@ def ready(g: str) -> bool:
     return (group_dir(g) / "ok").exists()
 
 
-def all_ready() -> bool:
-    return all(ready(g) for g in GROUPS)
+def all_ready(lang: str = "auto") -> bool:
+    return all(ready(g) for g in needed(lang))
 
 
 class Downloader:
     """背景下載全部模型，progress 給 UI 讀"""
 
-    def __init__(self):
+    def __init__(self, cfg):
+        self.cfg = cfg
         self.running = False
         self.done = 0
         self.total = 0
         self.error = ""
         self.current = ""
 
+    def groups(self):
+        return needed(self.cfg["lang"])
+
     def text(self) -> str:
-        if all_ready():
-            return "模型：已下載完成"
+        if all_ready(self.cfg["lang"]):
+            w = "（含多語言模型）" if "whisper" in self.groups() else ""
+            return f"模型：已下載完成{w}"
         if self.running:
             mb = lambda b: b // 1_048_576
             pct = f"（{self.done * 100 // self.total}%）" if self.total else ""
             return f"下載中 {self.current}… {mb(self.done)} / {mb(self.total) or '?'} MB{pct}"
         if self.error:
             return f"下載失敗：{self.error}（再按一次會接續下載）"
+        if all(ready(g) for g in BASE):
+            return "這個語言需要多語言模型（約 375MB），請按下載"
         return "尚未下載模型（約 860MB，第一次使用需要）"
 
     def start(self, on_end=None):
-        if self.running or all_ready():
+        if self.running or all_ready(self.cfg["lang"]):
             return
+        groups = self.groups()
         self.running, self.error, self.done, self.total = True, "", 0, 0
 
         def run():
             try:
-                self.total = self._sizes()
-                for g, (repo, files) in GROUPS.items():
+                self.total = self._sizes(groups)
+                for g in groups:
+                    repo, files = GROUPS[g]
                     if ready(g):
                         continue
                     d = group_dir(g)
@@ -71,7 +88,7 @@ class Downloader:
             finally:
                 self.running = False
                 if on_end:
-                    on_end(all_ready())
+                    on_end(all_ready(self.cfg["lang"]))
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -80,9 +97,10 @@ class Downloader:
         with urllib.request.urlopen(req, timeout=20) as r:
             return int(r.headers.get("Content-Length") or 0)
 
-    def _sizes(self):
+    def _sizes(self, groups):
         total = 0
-        for g, (repo, files) in GROUPS.items():
+        for g in groups:
+            repo, files = GROUPS[g]
             if ready(g):
                 continue
             for f in files:

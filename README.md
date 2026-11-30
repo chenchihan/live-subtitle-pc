@@ -2,8 +2,8 @@
 
 電腦正在播放的**任何聲音**（瀏覽器、PotPlayer、VLC、LINE 通話、遊戲…）自動上**台灣繁體中文字幕**。
 
-- 辨識：[SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（透過 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)），中／英／日／韓／粵，自動判斷語言
-- 翻譯：Meta [NLLB-200](https://huggingface.co/facebook/nllb-200-distilled-600M)（CTranslate2 int8），英日韓 → 繁中，再用 OpenCC 轉台灣用語
+- 辨識：[SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（透過 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)），中／英／日／韓／粵，自動判斷語言；其他語言（法、德、西、俄、越、泰、印尼…）用 Whisper small 多語言模型
+- 翻譯：Meta [NLLB-200](https://huggingface.co/facebook/nllb-200-distilled-600M)（CTranslate2 int8），20 多種語言 → 繁中，再用 OpenCC 轉台灣用語
 - 全部在電腦上執行，不上傳、免費、不限次數
 - 一次一句、一定一行，可中文＋原文雙語；三種字型、字級、底色、點擊穿透
 - 快捷鍵 **Ctrl + Alt + Z** 開／關字幕；工作列「字」圖示

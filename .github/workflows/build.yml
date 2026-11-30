@@ -26,6 +26,9 @@ jobs:
           for w in en ja ko zh; do curl -fsSL -o /tmp/wavs/$w.wav $SV/test_wavs/$w.wav || true; done
           MT=https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8/resolve/main
           for f in config.json shared_vocabulary.txt sentencepiece.bpe.model model.bin; do curl -fsSL -o $M/mt/$f $MT/$f; done
+          mkdir -p $M/whisper
+          WH=https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main
+          for f in small-tokens.txt small-encoder.int8.onnx small-decoder.int8.onnx; do curl -fsSL -o $M/whisper/$f $WH/$f; done
       - name: End-to-end test
         env: { LOCALAPPDATA: /home/runner }
         run: python tests/e2e.py /tmp/wavs
@@ -73,4 +76,4 @@ jobs:
           files: LiveSubtitlePC.zip
           body: |
             Windows 10／11 64 位元。下載 LiveSubtitlePC.zip → 解壓縮 → 執行 LiveSubtitle.exe。
-            第一次使用請在程式內按「下載模型」（約 860MB）。
+            第一次使用請在程式內按「下載模型」（約 860MB）。中英日韓粵以外的語言另需多語言模型（約 375MB，選到該語言時再下載）。

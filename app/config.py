@@ -2,7 +2,7 @@ import json
 from .paths import DATA_DIR
 
 DEFAULTS = {
-    "lang": "auto",          # auto / en / ja / ko / zh
+    "lang": "auto",          # 見 LANGS
     "bilingual": True,       # 原文在上、中文在下
     "font": 0,               # 0 黑體 1 明體 2 粗黑體
     "size": 30,              # 中文字級（px）
@@ -36,7 +36,24 @@ class Config(dict):
             pass
 
 
-LANG_LABEL = {"auto": "自動偵測", "en": "英文", "ja": "日文", "ko": "韓文", "zh": "中文"}
+# 影片原文選項（代碼 → 名稱）
+LANGS = {
+    "auto": "自動偵測（中英日韓粵，最快）",
+    "multi": "自動偵測（全部語言）",
+    "en": "英文", "ja": "日文", "ko": "韓文", "zh": "中文（簡體、大陸片轉繁體）", "yue": "粵語",
+    "fr": "法文", "de": "德文", "es": "西班牙文", "pt": "葡萄牙文", "it": "義大利文",
+    "ru": "俄文", "uk": "烏克蘭文", "pl": "波蘭文", "nl": "荷蘭文", "sv": "瑞典文",
+    "tr": "土耳其文", "ar": "阿拉伯文", "hi": "印地文",
+    "vi": "越南文", "th": "泰文", "id": "印尼文", "ms": "馬來文", "tl": "菲律賓文",
+}
+LANG_LABEL = {**LANGS, "auto": "自動偵測", "multi": "自動偵測（全語言）", "zh": "中文"}
+
+# SenseVoice 支援的語言；其他語言改用 Whisper 多語言模型
+SENSE_LANGS = {"auto", "en", "ja", "ko", "zh", "yue"}
+
+
+def need_whisper(lang: str) -> bool:
+    return lang not in SENSE_LANGS
 
 
 def live_interval(mode: str) -> float:

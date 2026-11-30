@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
 
 from . import hotkey, models, s2t, transcript
 from .audio import LoopbackCapture
-from .config import LANG_LABEL, Config
+from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .overlay import FONTS, SubtitleWindow
 from .paths import APP_NAME, EXPORT_DIR, VERSION, asset
 from .translate import Translator, lang_of
@@ -48,7 +48,7 @@ class Controller:
         self.latest_live = None
         self.live_seq = 0
         self.log = transcript.Transcript()
-        self.downloader = models.Downloader()
+        self.downloader = models.Downloader(self.cfg)
         threading.Thread(target=self._translate_worker, daemon=True).start()
         if self.cfg["hotkey"]:
             hotkey.start(lambda: self.b.toggle.emit())
@@ -63,9 +63,11 @@ class Controller:
             self.start()
 
     def start(self):
-        if not models.all_ready():
+        if not models.all_ready(self.cfg["lang"]):
             self.panel.show_normal()
-            QMessageBox.information(self.panel, APP_NAME, "第一次使用請先按「下載模型」（約 860MB），下載完成後就能開字幕。")
+            msg = ("這個語言要用多語言模型，請先在 ② 按「下載模型」（約 375MB）。" if all(models.ready(g) for g in models.BASE)
+                   else "第一次使用請先按「下載模型」（約 860MB），下載完成後就能開字幕。")
+            QMessageBox.information(self.panel, APP_NAME, msg)
             return
         self.sub.show()
         self.sub.notice("字幕啟動中…")
@@ -220,21 +222,23 @@ class Panel(QWidget):
         gl.addWidget(self.mlabel)
         gl.addWidget(self.bar)
         gl.addWidget(self.dl_btn)
-        gl.addWidget(hint("辨識：SenseVoice（中／英／日／韓／粵，自動判斷語言）；翻譯：Meta NLLB-200。"
-                          "全部在電腦上執行，不上傳、不限次數。下載中斷再按一次會接續。"))
+        gl.addWidget(hint("辨識：SenseVoice（中／英／日／韓／粵，自動判斷語言）；其他語言用 Whisper 多語言模型（選到才需要下載，約 375MB）。"
+                          "翻譯：Meta NLLB-200。全部在電腦上執行，不上傳、不限次數。下載中斷再按一次會接續。"))
         v.addWidget(g)
 
         # ③ 語言
         g = QGroupBox("③ 影片語言")
         gl = QVBoxLayout(g)
-        self.lang_group = QButtonGroup(self)
-        for k in ("auto", "en", "ja", "ko", "zh"):
-            label = {"auto": "自動偵測（英／日／韓／中）", "zh": "中文（簡體、大陸片直接轉繁體）"}.get(k, LANG_LABEL[k])
-            rb = QRadioButton(label)
-            rb.setChecked(cfg["lang"] == k)
-            rb.toggled.connect(lambda on, k=k: on and self.set_restart("lang", k))
-            self.lang_group.addButton(rb)
-            gl.addWidget(rb)
+        lang = QComboBox()
+        keys = list(LANGS)
+        for k in keys:
+            lang.addItem(LANGS[k], k)
+        lang.setCurrentIndex(keys.index(cfg["lang"]) if cfg["lang"] in keys else 0)
+        self.lang_hint = hint("")
+        lang.currentIndexChanged.connect(lambda i: (self.set_restart("lang", keys[i]), self.lang_note(), self.refresh_model()))
+        gl.addWidget(lang)
+        gl.addWidget(self.lang_hint)
+        self.lang_note()
         v.addWidget(g)
 
         # ④ 字幕樣式
@@ -337,6 +341,12 @@ class Panel(QWidget):
             self.c.stop()
             QTimer.singleShot(300, self.c.start)
 
+    def lang_note(self):
+        if need_whisper(self.c.cfg["lang"]):
+            self.lang_hint.setText("這個語言用 Whisper 多語言模型（約 99 種語言），比較慢，講完一句才出字。第一次要在 ② 下載約 375MB。")
+        else:
+            self.lang_hint.setText("中英日韓粵用 SenseVoice，快、可以邊講邊出字。其他語言請在選單選擇，或選「自動偵測（全部語言）」。")
+
     def restyle(self):
         self.c.sub.restyle()
 
@@ -359,7 +369,8 @@ class Panel(QWidget):
     def refresh_model(self):
         d = self.c.downloader
         self.mlabel.setText(d.text())
-        ready = models.all_ready()
+        ready = models.all_ready(self.c.cfg["lang"])
+        self.dl_btn.setText("下載多語言模型（約 375MB）" if all(models.ready(g) for g in models.BASE) else "下載模型（約 860MB）")
         self.dl_btn.setVisible(not ready)
         self.dl_btn.setEnabled(not d.running)
         self.bar.setVisible(d.running)

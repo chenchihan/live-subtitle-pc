@@ -1,4 +1,5 @@
-"""SenseVoice 手機／電腦上辨識（中英日韓粵，自動判斷語言）＋ Silero VAD 切句、邊講邊出字。"""
+"""電腦上辨識＋ Silero VAD 切句：
+中英日韓粵用 SenseVoice（快、邊講邊出字）；其他語言用 Whisper small 多語言模型（約 99 種語言，講完一句才出字）。"""
 import queue
 import re
 import threading
@@ -7,9 +8,13 @@ import time
 import numpy as np
 
 from . import models
+from .config import need_whisper
 from .paths import asset
 
 TAG = re.compile(r"<\|[^|]*\|>")
+# Whisper 在音樂、安靜片段常見的幻覺句
+HALLU = ("thank you for watching", "thanks for watching", "please subscribe", "ご視聴ありがとうございました",
+         "字幕由", "请不吝点赞", "amara.org")
 
 
 class Recognizer:
@@ -40,19 +45,34 @@ class Recognizer:
 
     def _run(self):
         import sherpa_onnx
-        self.on_notice("載入辨識模型中…")
-        d = models.group_dir("asr")
         lang = self.cfg["lang"]
-        rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(
-            model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),
-            num_threads=4, use_itn=True, language="" if lang == "auto" else lang,
-        )
+        whisper = need_whisper(lang)
+        slid = None
+        if whisper:
+            self.on_notice("載入多語言模型中…")
+            w = models.group_dir("whisper")
+            enc, dec = str(w / "small-encoder.int8.onnx"), str(w / "small-decoder.int8.onnx")
+            rec = sherpa_onnx.OfflineRecognizer.from_whisper(
+                encoder=enc, decoder=dec, tokens=str(w / "small-tokens.txt"),
+                language="" if lang == "multi" else lang, task="transcribe", num_threads=4,
+            )
+            if lang == "multi":  # 全語言自動偵測：每句先判斷語言，翻譯時才知道從哪種語言翻
+                slid = sherpa_onnx.SpokenLanguageIdentification(sherpa_onnx.SpokenLanguageIdentificationConfig(
+                    whisper=sherpa_onnx.SpokenLanguageIdentificationWhisperConfig(encoder=enc, decoder=dec),
+                    num_threads=2))
+        else:
+            self.on_notice("載入辨識模型中…")
+            d = models.group_dir("asr")
+            rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+                model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),
+                num_threads=4, use_itn=True, language="" if lang == "auto" else lang,
+            )
         vc = sherpa_onnx.VadModelConfig()
         vc.silero_vad.model = asset("silero_vad.onnx")
         vc.silero_vad.threshold = 0.45
         vc.silero_vad.min_silence_duration = 0.25
         vc.silero_vad.min_speech_duration = 0.25
-        vc.silero_vad.max_speech_duration = 6.0
+        vc.silero_vad.max_speech_duration = 8.0 if whisper else 6.0
         vc.silero_vad.window_size = 512
         vc.sample_rate = 16000
         vad = sherpa_onnx.VoiceActivityDetector(vc, buffer_size_in_seconds=30)
@@ -63,10 +83,20 @@ class Recognizer:
             s.accept_waveform(16000, x)
             rec.decode_stream(s)
             r = s.result
-            return TAG.sub("", r.text).strip(), getattr(r, "lang", "")
+            tag = getattr(r, "lang", "")
+            if whisper and not tag:
+                tag = lang
+                if slid is not None:
+                    try:
+                        ls = slid.create_stream()
+                        ls.accept_waveform(16000, x)
+                        tag = slid.compute(ls)
+                    except Exception:
+                        tag = ""
+            return TAG.sub("", r.text).strip(), tag
 
         def useful(t):
-            return t and any(c.isalnum() for c in t)
+            return t and any(c.isalnum() for c in t) and not (whisper and any(h in t.lower() for h in HALLU))
 
         buf = np.zeros(0, dtype=np.float32)
         live = np.zeros(0, dtype=np.float32)
@@ -97,7 +127,7 @@ class Recognizer:
                 live = np.zeros(0, dtype=np.float32)
                 continue
 
-            iv = {"fast": 0.6, "stable": 0.0}.get(self.cfg["live_mode"], 1.5)
+            iv = 0.0 if whisper else {"fast": 0.6, "stable": 0.0}.get(self.cfg["live_mode"], 1.5)
             if vad.is_speech_detected():
                 if len(live) == 0:
                     live = pre
