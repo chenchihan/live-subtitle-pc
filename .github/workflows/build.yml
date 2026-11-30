@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - name: Install
-        run: pip install sherpa-onnx ctranslate2 sentencepiece "numpy<2.3"
+        run: pip install sherpa-onnx==2.0.3 ctranslate2 sentencepiece "numpy<2.3" rapidocr onnxruntime==1.28.0 pillow && sudo apt-get install -y -q fonts-noto-cjk >/dev/null
       - name: Download models
         run: |
           set -e
@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           python -m PyInstaller --noconfirm --windowed --name LiveSubtitle --icon assets/icon.ico \
-            --add-data "assets;assets" --collect-all sherpa_onnx --collect-all ctranslate2 \
+            --add-data "assets;assets" --collect-all sherpa_onnx --collect-all ctranslate2 --collect-all rapidocr --collect-binaries onnxruntime --hidden-import mss \
             --collect-data soundcard --collect-binaries sentencepiece run.py
       - name: Self test
         shell: bash

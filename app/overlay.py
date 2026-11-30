@@ -22,6 +22,7 @@ class SubtitleWindow(QWidget):
         self._sticky_w = 0.0
         self.sticky = False
         self._drag = None
+        self._painted = []
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self._apply_flags()
@@ -174,6 +175,7 @@ class SubtitleWindow(QWidget):
         x0 = (self.width() - box_w) / 2
         h = fm.height() + 8
         rect = QRectF(x0, cy, box_w, h)
+        self._painted.append(rect)
         a = int(self.cfg["bg"] * 2.55)
         if a > 0:
             p.setPen(Qt.NoPen)
@@ -192,6 +194,7 @@ class SubtitleWindow(QWidget):
     def paintEvent(self, _):
         if not self.zh and not self.orig:
             return
+        self._painted = []
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         zh_h = QFontMetricsF(self.zh_font).height() + 8
@@ -202,6 +205,16 @@ class SubtitleWindow(QWidget):
         if self.zh:
             self._draw_line(p, self.zh, self.zh_font, y, QColor(255, 255, 255), 0.14)
         p.end()
+
+    def drawn_rect(self):
+        """目前畫出字幕的範圍（螢幕座標，邏輯像素）；沒有字幕回 None。讀畫面模式用來排除自己的字"""
+        if not self.isVisible() or not (self.zh or self.orig) or not self._painted:
+            return None
+        r = self._painted[0]
+        for x in self._painted[1:]:
+            r = r.united(x)
+        tl = self.mapToGlobal(r.topLeft().toPoint())
+        return (tl.x(), tl.y(), r.width(), r.height())
 
     # ---------- 拖曳 ----------
     def mousePressEvent(self, e):

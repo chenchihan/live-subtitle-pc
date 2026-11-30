@@ -49,6 +49,10 @@ class Controller:
         self.live_seq = 0
         self.log = transcript.Transcript()
         self.downloader = models.Downloader(self.cfg)
+        self.screen = None
+        self._own = None  # 自己字幕的範圍（比例），給讀畫面排除
+        self.own_timer = QTimer(interval=300, timeout=self._update_own)
+        self.own_timer.start()
         threading.Thread(target=self._translate_worker, daemon=True).start()
         if self.cfg["hotkey"]:
             hotkey.start(lambda: self.b.toggle.emit())
@@ -63,7 +67,7 @@ class Controller:
             self.start()
 
     def start(self):
-        if not models.all_ready(self.cfg["lang"]):
+        if not models.all_ready(self.cfg["lang"], self.cfg["source"]):
             self.panel.show_normal()
             msg = ("這個語言要用多語言模型，請先在 ② 按「下載模型」（約 375MB）。" if all(models.ready(g) for g in models.BASE)
                    else "第一次使用請先按「下載模型」（約 860MB），下載完成後就能開字幕。")
@@ -82,11 +86,17 @@ class Controller:
                     t = Translator()
                     t.load()
                     self.trans = t
-                from .asr import Recognizer
-                self.asr = Recognizer(self.cfg, self._on_live, self._on_final, self.b.notice.emit)
-                self.asr.start()
-                self.cap = LoopbackCapture(self.asr.feed, self.b.notice.emit)
-                self.cap.start()
+                if self.cfg["source"] == "screen":
+                    from .screen import ScreenReader
+                    self.screen = ScreenReader(self.cfg, lambda t: self._on_final(t, "", 0.0),
+                                               self.b.notice.emit, lambda: self._own)
+                    self.screen.start()
+                else:
+                    from .asr import Recognizer
+                    self.asr = Recognizer(self.cfg, self._on_live, self._on_final, self.b.notice.emit)
+                    self.asr.start()
+                    self.cap = LoopbackCapture(self.asr.feed, self.b.notice.emit)
+                    self.cap.start()
             except Exception as e:
                 self.b.notice.emit(f"啟動失敗：{e}")
             self.b.state.emit()
@@ -98,6 +108,8 @@ class Controller:
         self.running, self.paused = False, True
         if self.asr:
             self.asr.paused = True
+        if self.screen:
+            self.screen.paused = True
         self.sub.hide()
         self.b.state.emit()
 
@@ -105,19 +117,31 @@ class Controller:
         self.running, self.paused = True, False
         if self.asr:
             self.asr.paused = False
+        if self.screen:
+            self.screen.paused = False
         self.sub.show()
         self.sub.notice("字幕繼續")
         self.b.state.emit()
 
     def stop(self):
-        for x in (self.cap, self.asr):
+        for x in (self.cap, self.asr, self.screen):
             if x:
                 x.stop()
-        self.cap = self.asr = None
+        self.cap = self.asr = self.screen = None
         self.running = self.alive = self.paused = False
         self.log.end()
         self.sub.hide()
         self.b.state.emit()
+
+    def _update_own(self):
+        from PySide6.QtGui import QGuiApplication
+        r = self.sub.drawn_rect()
+        if not r:
+            self._own = None
+            return
+        g = QGuiApplication.primaryScreen().geometry()
+        self._own = ((r[0] - g.x()) / g.width(), (r[1] - g.y()) / g.height(),
+                     (r[0] + r[2] - g.x()) / g.width(), (r[1] + r[3] - g.y()) / g.height())
 
     # ---------- 辨識 → 翻譯 ----------
     def _on_live(self, text, tag):
@@ -229,6 +253,32 @@ class Panel(QWidget):
         # ③ 語言
         g = QGroupBox("③ 影片語言")
         gl = QVBoxLayout(g)
+        src = QComboBox()
+        srcs = [("audio", "字幕來源：聽聲音（影片沒有字幕時用）"), ("screen", "字幕來源：讀畫面字幕（影片本身有字幕時用，最準）")]
+        for k, t in srcs:
+            src.addItem(t, k)
+        src.setCurrentIndex(0 if cfg["source"] == "audio" else 1)
+        gl.addWidget(src)
+        self.scr_box = QWidget()
+        sl = QVBoxLayout(self.scr_box)
+        sl.setContentsMargins(0, 0, 0, 0)
+        auto = QCheckBox("自動找字幕位置（推薦）", checked=cfg["region_auto"])
+        auto.toggled.connect(lambda x: self.set_restart("region_auto", x))
+        sl.addWidget(auto)
+        row = QHBoxLayout()
+        row.addWidget(QPushButton("手動框選字幕範圍（3 秒後出現）", clicked=self.pick_region))
+        row.addWidget(QPushButton("清除手動範圍", clicked=lambda: (cfg.set("region", None), self.relock())))
+        sl.addLayout(row)
+        self.scr_status = hint("")
+        sl.addWidget(hint("讀影片上原本的字幕（YouTube CC、遊戲字幕）再翻成繁中，講話再快也不怕。"
+                          "自動模式會找畫面上「一直在換、左右置中」的字，1～3 句後鎖定。找不準再手動框。"
+                          "記得把翻譯字幕拖到不會蓋住原字幕的地方。第一次會自動下載文字辨識模型（約 20MB）。"))
+        sl.addWidget(self.scr_status)
+        gl.addWidget(self.scr_box)
+        self.scr_box.setVisible(cfg["source"] == "screen")
+        src.currentIndexChanged.connect(lambda i: (self.set_restart("source", srcs[i][0]),
+                                                   self.scr_box.setVisible(srcs[i][0] == "screen"),
+                                                   self.lang_note(), self.refresh_model()))
         lang = QComboBox()
         keys = list(LANGS)
         for k in keys:
@@ -341,8 +391,20 @@ class Panel(QWidget):
             self.c.stop()
             QTimer.singleShot(300, self.c.start)
 
+    def pick_region(self):
+        from .screen import RegionPicker
+        self.showMinimized()
+        QTimer.singleShot(3000, lambda: setattr(self, "_picker", RegionPicker(self.c.cfg, self.relock)))
+
+    def relock(self):
+        if self.c.screen:
+            self.c.screen.relock()
+
     def lang_note(self):
-        if need_whisper(self.c.cfg["lang"]):
+        if self.c.cfg["source"] == "screen":
+            self.lang_hint.setText("讀畫面支援：中、英、日、韓、俄、阿拉伯、印地、泰文，以及法德西越印尼等拉丁字母語言。"
+                                   "「自動偵測」時拉丁字母一律當英文，看法文、西班牙文等請直接選該語言。")
+        elif need_whisper(self.c.cfg["lang"]):
             self.lang_hint.setText("這個語言用 Whisper 多語言模型（約 99 種語言），比較慢，講完一句才出字。第一次要在 ② 下載約 375MB。")
         else:
             self.lang_hint.setText("中英日韓粵用 SenseVoice，快、可以邊講邊出字。其他語言請在選單選擇，或選「自動偵測（全部語言）」。")
@@ -369,8 +431,13 @@ class Panel(QWidget):
     def refresh_model(self):
         d = self.c.downloader
         self.mlabel.setText(d.text())
-        ready = models.all_ready(self.c.cfg["lang"])
-        self.dl_btn.setText("下載多語言模型（約 375MB）" if all(models.ready(g) for g in models.BASE) else "下載模型（約 860MB）")
+        if self.c.screen:
+            self.scr_status.setText("狀態：" + self.c.screen.status)
+        ready = models.all_ready(self.c.cfg["lang"], self.c.cfg["source"])
+        if self.c.cfg["source"] == "screen":
+            self.dl_btn.setText("下載翻譯模型（約 630MB）")
+        else:
+            self.dl_btn.setText("下載多語言模型（約 375MB）" if all(models.ready(g) for g in models.BASE) else "下載模型（約 860MB）")
         self.dl_btn.setVisible(not ready)
         self.dl_btn.setEnabled(not d.running)
         self.bar.setVisible(d.running)
@@ -446,6 +513,15 @@ def _selftest():
     import sentencepiece  # noqa
     import sherpa_onnx  # noqa
     import soundcard  # noqa
+    import mss  # noqa
+    import rapidocr  # noqa
+    # sherpa-onnx 與 onnxruntime 同時載入要能共存（讀畫面＋聽聲音切換時會在同一個程式裡）
+    vc = sherpa_onnx.VadModelConfig()
+    vc.silero_vad.model = asset("silero_vad.onnx")
+    vc.sample_rate = 16000
+    sherpa_onnx.VoiceActivityDetector(vc, buffer_size_in_seconds=5)
+    import onnxruntime
+    onnxruntime.InferenceSession(asset("silero_vad.onnx"), providers=["CPUExecutionProvider"])
     assert s2t.convert("视频软件") == "影片軟體", s2t.convert("视频软件")
     assert os.path.exists(asset("silero_vad.onnx"))
     app = QApplication.instance() or QApplication(sys.argv)

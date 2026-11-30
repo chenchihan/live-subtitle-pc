@@ -19,8 +19,10 @@ GROUPS = {
 BASE = ["asr", "mt"]
 
 
-def needed(lang: str):
+def needed(lang: str, source: str = "audio"):
     from .config import need_whisper
+    if source == "screen":
+        return ["mt"]  # 讀畫面只需要翻譯模型（文字辨識模型約 20MB 會自動下載）
     return BASE + (["whisper"] if need_whisper(lang) else [])
 
 
@@ -32,8 +34,8 @@ def ready(g: str) -> bool:
     return (group_dir(g) / "ok").exists()
 
 
-def all_ready(lang: str = "auto") -> bool:
-    return all(ready(g) for g in needed(lang))
+def all_ready(lang: str = "auto", source: str = "audio") -> bool:
+    return all(ready(g) for g in needed(lang, source))
 
 
 class Downloader:
@@ -48,10 +50,10 @@ class Downloader:
         self.current = ""
 
     def groups(self):
-        return needed(self.cfg["lang"])
+        return needed(self.cfg["lang"], self.cfg["source"])
 
     def text(self) -> str:
-        if all_ready(self.cfg["lang"]):
+        if all_ready(self.cfg["lang"], self.cfg["source"]):
             w = "（含多語言模型）" if "whisper" in self.groups() else ""
             return f"模型：已下載完成{w}"
         if self.running:
@@ -65,7 +67,7 @@ class Downloader:
         return "尚未下載模型（約 860MB，第一次使用需要）"
 
     def start(self, on_end=None):
-        if self.running or all_ready(self.cfg["lang"]):
+        if self.running or all_ready(self.cfg["lang"], self.cfg["source"]):
             return
         groups = self.groups()
         self.running, self.error, self.done, self.total = True, "", 0, 0
@@ -88,7 +90,7 @@ class Downloader:
             finally:
                 self.running = False
                 if on_end:
-                    on_end(all_ready(self.cfg["lang"]))
+                    on_end(all_ready(self.cfg["lang"], self.cfg["source"]))
 
         threading.Thread(target=run, daemon=True).start()
 

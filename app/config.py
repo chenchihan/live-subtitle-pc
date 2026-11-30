@@ -12,6 +12,9 @@ DEFAULTS = {
     "record": True,          # 字幕紀錄
     "pos": None,             # [x, y] 字幕視窗位置
     "hotkey": True,          # Ctrl+Alt+Z 開關字幕
+    "source": "audio",       # audio 聽聲音 / screen 讀畫面字幕
+    "region": None,          # 手動框的字幕範圍 [l, t, r, b]（比例），None = 自動找
+    "region_auto": True,
 }
 
 _FILE = DATA_DIR / "config.json"
