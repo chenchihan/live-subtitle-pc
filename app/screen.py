@@ -9,16 +9,25 @@ import numpy as np
 
 from .paths import MODEL_DIR
 
-# 影片語言 → RapidOCR 文字辨識模型
+# 影片語言 → RapidOCR（PP-OCRv5 mobile）文字辨識模型
 OCR_LANG = {
-    "auto": "japan", "multi": "japan", "ja": "japan",   # 日文模型也認得漢字與英文字母
-    "zh": "ch", "yue": "ch", "en": "en", "ko": "korean",
+    "auto": "ch", "multi": "ch", "ja": "ch", "zh": "ch", "yue": "ch",  # v5 中文模型同時認得中、日、英
+    "en": "en", "ko": "korean",
     "ru": "cyrillic", "uk": "cyrillic", "ar": "arabic", "hi": "devanagari", "th": "th",
 }
 
 
 def ocr_lang(lang: str) -> str:
     return OCR_LANG.get(lang, "latin")  # 法德西越印尼等拉丁字母語言
+
+
+def make_engine(lang: str, model_dir: str):
+    from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
+    return RapidOCR(params={
+        "Det.ocr_version": OCRVersion.PPOCRV5, "Det.model_type": ModelType.MOBILE,
+        "Rec.ocr_version": OCRVersion.PPOCRV5, "Rec.model_type": ModelType.MOBILE,
+        "Rec.lang_type": LangRec(ocr_lang(lang)),
+        "Global.model_root_dir": model_dir, "Global.log_level": "error"})
 
 
 def _norm(t: str) -> str:
@@ -60,12 +69,9 @@ class ScreenReader:
     def _run(self):
         try:
             import mss
-            from rapidocr import LangRec, RapidOCR
-            lt = ocr_lang(self.cfg["lang"])
             self.on_notice("載入文字辨識模型中（第一次會自動下載約 20MB）…")
             (MODEL_DIR / "ocr").mkdir(parents=True, exist_ok=True)
-            eng = RapidOCR(params={"Rec.lang_type": LangRec(lt), "Global.model_root_dir": str(MODEL_DIR / "ocr"),
-                                   "Global.log_level": "error"})
+            eng = make_engine(self.cfg["lang"], str(MODEL_DIR / "ocr"))
             self.on_notice("讀畫面字幕中：請把這行字幕拖到不會蓋住原字幕的地方")
         except Exception as e:
             self.status = f"讀畫面啟動失敗：{e}"

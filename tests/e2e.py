@@ -67,16 +67,15 @@ print("whisper ok")
 # 讀畫面字幕：RapidOCR 讀出畫面上的日文／英文字幕
 import subprocess  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
-from rapidocr import LangRec, RapidOCR  # noqa: E402
-from app.screen import ocr_lang  # noqa: E402
+from app.screen import make_engine  # noqa: E402
 font = subprocess.run(["fc-match", "-f", "%{file}", ":lang=ja"], capture_output=True, text=True).stdout
 for txt, lang in [("今日はとても楽しかったです", "ja"), ("I can't believe we finally made it", "en"),
-                  ("Bonjour, comment allez-vous", "fr")]:
+                  ("Bonjour, comment allez-vous", "fr"), ("오늘 정말 즐거웠어요", "ko"),
+                  ("Сегодня хорошая погода", "ru")]:
     img = Image.new("RGB", (1000, 160), (20, 20, 20))
     ImageDraw.Draw(img).text((40, 50), txt, fill="white", font=ImageFont.truetype(font, 44))
-    eng = RapidOCR(params={"Rec.lang_type": LangRec(ocr_lang(lang)), "Global.model_root_dir": str(models.MODEL_DIR / "ocr"),
-                           "Global.log_level": "error"})
     (models.MODEL_DIR / "ocr").mkdir(parents=True, exist_ok=True)
+    eng = make_engine(lang, str(models.MODEL_DIR / "ocr"))
     r = eng(np.array(img))
     got = "".join(r.txts or [])
     print("ocr", lang, got, "→", t.translate(got, lang_of("", got, lang)))
