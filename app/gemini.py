@@ -32,8 +32,7 @@ class GeminiTranslator:
         prompt = (f"你是影片即時字幕翻譯。把下面這句{src}字幕翻成「台灣繁體中文」：口語自然、用台灣慣用詞、"
                   "不要簡體字、不要加註解或引號，只回翻譯本身。\n語音辨識可能有錯字，請依上下文推測正確意思。\n"
                   + (f"前面幾句（只供參考，不要重翻）：\n{ctx}\n" if ctx else "") + f"要翻的句子：{text}")
-        body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
-                           "generationConfig": {"temperature": 0.2}}).encode()
+        body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode()
         req = urllib.request.Request(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             data=body, headers={"Content-Type": "application/json", "x-goog-api-key": key})
