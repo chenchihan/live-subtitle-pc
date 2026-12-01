@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "即時繁中字幕"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # 打包後（PyInstaller）資源在 _MEIPASS；開發時在專案的 assets/
 _BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))

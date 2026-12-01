@@ -21,3 +21,10 @@
 ## 授權
 
 程式碼 GPLv3。簡繁字典來自 OpenCC（Apache 2.0）。SenseVoice 模型依其授權；NLLB-200 模型為 CC-BY-NC 4.0（**限非商業使用**），模型於第一次使用時另行下載，不包含在本程式內。© 2026 steve19860004
+
+## ☕ 支持開發・回報問題
+
+本工具永久免費、不鎖功能，大部分改進來自網友回報。
+
+- 覺得好用：[請開發者喝杯咖啡](https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=subtitlepc)
+- 遇到問題或想要新功能：[回報 bug／提建議](https://github.com/steve19860004/live-subtitle-pc/issues/new/choose)（請附上機型、系統版本與操作步驟）

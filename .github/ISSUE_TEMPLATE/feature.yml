@@ -1,0 +1,22 @@
+name: 💡 功能建議
+description: 希望 即時繁中字幕（Windows） 新增或改進的功能
+title: "[建議] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 想要什麼功能？
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: 會在什麼情況用到？
+      description: 說明使用情境，比較容易做出真正好用的版本
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 你的機型（選填）

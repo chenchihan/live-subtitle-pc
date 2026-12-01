@@ -3,6 +3,7 @@ import os
 import queue
 import sys
 import threading
+import webbrowser
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
@@ -17,6 +18,9 @@ from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .overlay import FONTS, SubtitleWindow
 from .paths import APP_NAME, EXPORT_DIR, VERSION, asset
 from .translate import Translator, lang_of
+
+SUPPORT_URL = "https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=subtitlepc"
+ISSUE_URL = "https://github.com/steve19860004/live-subtitle-pc/issues/new/choose"
 
 
 class Bridge(QObject):
@@ -342,6 +346,15 @@ class Panel(QWidget):
         gl.addWidget(hint("存到「文件 → 即時繁中字幕」。時間從開始字幕起算，SRT 搭配原影片時可能需在播放器調整延遲。"))
         v.addWidget(g)
 
+        g = QGroupBox("☕ 支持開發・回報問題")
+        gl = QVBoxLayout(g)
+        gl.addWidget(hint("本程式永久免費、不鎖功能。大部分改進來自網友回報；覺得好用的話，歡迎請開發者喝杯咖啡，讓工具繼續更新。"))
+        row = QHBoxLayout()
+        row.addWidget(QPushButton("☕ 支持開發（贊助）", clicked=lambda: webbrowser.open(SUPPORT_URL)))
+        row.addWidget(QPushButton("🐞 回報問題／建議", clicked=lambda: webbrowser.open(ISSUE_URL)))
+        gl.addLayout(row)
+        v.addWidget(g)
+
         g = QGroupBox("說明")
         gl = QVBoxLayout(g)
         gl.addWidget(hint("• 抓的是「電腦正在播放的聲音」：瀏覽器、PotPlayer、VLC、LINE 通話、遊戲都可以。\n"
@@ -357,6 +370,7 @@ class Panel(QWidget):
         self.act_toggle = QAction("開始字幕", self, triggered=c.toggle)
         m.addAction(self.act_toggle)
         m.addAction(QAction("設定", self, triggered=self.show_normal))
+        m.addAction(QAction("☕ 支持開發", self, triggered=lambda: webbrowser.open(SUPPORT_URL)))
         m.addSeparator()
         m.addAction(QAction("結束程式", self, triggered=self.quit))
         self.tray.setContextMenu(m)

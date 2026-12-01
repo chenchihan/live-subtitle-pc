@@ -1,0 +1,45 @@
+name: 🐞 回報 bug
+description: 即時繁中字幕（Windows） 有東西壞掉、跟預期不一樣
+title: "[bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        謝謝回報！資訊越完整，修得越快 🙏
+  - type: input
+    id: device
+    attributes:
+      label: 電腦系統
+      placeholder: 例：Windows 11 23H2
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App 版本
+      description: 在 App 的「關於」或設定頁可以看到
+      placeholder: 例：v1.1.0 / build-25
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎麼操作會出現問題？
+      placeholder: |
+        1. 打開…
+        2. 按…
+        3. 結果…
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你預期應該怎樣？實際發生什麼？
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截圖／錄影／其他補充
+      description: 直接把圖片拖進這個框就能上傳
