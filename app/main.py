@@ -101,7 +101,11 @@ class Controller:
                     from .asr import Recognizer
                     self.asr = Recognizer(self.cfg, self._on_live, self._on_final, self.b.notice.emit)
                     self.asr.start()
-                    self.cap = LoopbackCapture(self.asr.feed, self.b.notice.emit)
+                    if self.cfg.get("only_proc"):
+                        from .proccap import ProcessCapture
+                        self.cap = ProcessCapture(self.cfg["only_proc"], self.asr.feed, self.b.notice.emit)
+                    else:
+                        self.cap = LoopbackCapture(self.asr.feed, self.b.notice.emit)
                     self.cap.start()
             except Exception as e:
                 self.b.notice.emit(f"啟動失敗：{e}")
@@ -289,8 +293,27 @@ class Panel(QWidget):
         sl.addWidget(self.scr_status)
         gl.addWidget(self.scr_box)
         self.scr_box.setVisible(cfg["source"] == "screen")
+        # 只聽某個程式（例如邊聽音樂邊看影集，只翻其中一個）
+        self.app_box = QWidget()
+        al = QVBoxLayout(self.app_box)
+        al.setContentsMargins(0, 0, 0, 0)
+        row2 = QHBoxLayout()
+        self.app_pick = QComboBox()
+        self.app_pick.setMinimumWidth(260)
+        row2.addWidget(self.app_pick)
+        row2.addWidget(QPushButton("重新整理", clicked=self.fill_apps))
+        al.addLayout(row2)
+        al.addWidget(hint("選「整台電腦」就是全部聲音都翻。選某個程式就只翻它的聲音（例如只翻 Chrome，不翻 Spotify 的音樂）。"
+                          "清單是目前有開著聲音的程式，找不到就先讓它播放再按「重新整理」。"
+                          "需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改回整台電腦。"))
+        self.app_pick.currentIndexChanged.connect(
+            lambda i: i >= 0 and self.set_restart("only_proc", self.app_pick.itemData(i) or ""))
+        self.fill_apps()
+        gl.addWidget(self.app_box)
+        self.app_box.setVisible(cfg["source"] == "audio")
         src.currentIndexChanged.connect(lambda i: (self.set_restart("source", srcs[i][0]),
                                                    self.scr_box.setVisible(srcs[i][0] == "screen"),
+                                                   self.app_box.setVisible(srcs[i][0] == "audio"),
                                                    self.lang_note(), self.refresh_model()))
         lang = QComboBox()
         keys = list(LANGS)
@@ -435,6 +458,20 @@ class Panel(QWidget):
             self.c.stop()
             QTimer.singleShot(300, self.c.start)
 
+    def fill_apps(self):
+        from .proccap import audio_apps
+        cur = self.c.cfg.get("only_proc", "")
+        self.app_pick.blockSignals(True)
+        self.app_pick.clear()
+        self.app_pick.addItem("要聽的聲音：整台電腦（全部）", "")
+        names = audio_apps()
+        if cur and cur not in names:
+            names.insert(0, cur)
+        for n in names:
+            self.app_pick.addItem(f"只聽：{n}", n)
+        self.app_pick.setCurrentIndex(max(0, self.app_pick.findData(cur)))
+        self.app_pick.blockSignals(False)
+
     def pick_region(self):
         from .screen import RegionPicker
         self.showMinimized()
@@ -559,6 +596,9 @@ def _selftest():
     import soundcard  # noqa
     import mss  # noqa
     import rapidocr  # noqa
+    import os as _os
+    from pycaw.pycaw import AudioUtilities  # noqa
+    assert _os.path.exists(asset("proccap.exe")), "缺少 proccap.exe"
     # sherpa-onnx 與 onnxruntime 同時載入要能共存（讀畫面＋聽聲音切換時會在同一個程式裡）
     vc = sherpa_onnx.VadModelConfig()
     vc.silero_vad.model = asset("silero_vad.onnx")

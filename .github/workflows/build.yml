@@ -45,11 +45,15 @@ jobs:
       - name: Fetch VAD model
         shell: bash
         run: curl -fsSL -o assets/silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build proccap.exe（單一程式聲音擷取）
+        shell: cmd
+        run: cl /nologo /O2 /EHsc /std:c++17 /DUNICODE /D_UNICODE native\proccap.cpp /Fe:assets\proccap.exe /link mmdevapi.lib ole32.lib
       - name: Build exe
         shell: bash
         run: |
           python -m PyInstaller --noconfirm --windowed --name LiveSubtitle --icon assets/icon.ico \
-            --add-data "assets;assets" --collect-all sherpa_onnx --collect-all ctranslate2 --collect-all rapidocr --collect-binaries onnxruntime --hidden-import mss \
+            --add-data "assets;assets" --collect-all sherpa_onnx --collect-all ctranslate2 --collect-all rapidocr --collect-binaries onnxruntime --hidden-import mss --hidden-import pycaw --collect-submodules comtypes \
             --collect-data soundcard --collect-binaries sentencepiece run.py
       - name: Self test
         shell: bash

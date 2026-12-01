@@ -9,3 +9,5 @@ rapidocr>=3.4
 # 和 sherpa-onnx 2.0.3 內建的 onnxruntime 1.28 同版，避免同一個程式載入兩個不同版本的 onnxruntime.dll
 onnxruntime==1.28.0
 mss>=9.0
+pycaw>=20240316
+psutil>=5.9

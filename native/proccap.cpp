@@ -1,0 +1,123 @@
+// proccap.exe <pid> <include|exclude>
+// 用 Windows「單一程式聲音擷取」（Process Loopback，Win10 build 20348 / Win11 以上）
+// 只錄某個程式（含它的子程式）的聲音，或錄「除了某程式以外」的聲音。
+// 輸出到 stdout：16kHz、單聲道、16 位元 PCM。錯誤訊息寫到 stderr，回傳碼非 0。
+#include <windows.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <audioclientactivationparams.h>
+#include <wrl/implements.h>
+#include <cstdio>
+#include <vector>
+#include <fcntl.h>
+#include <io.h>
+
+using namespace Microsoft::WRL;
+
+class Handler : public RuntimeClass<RuntimeClassFlags<ClassicCom>, FtmBase, IActivateAudioInterfaceCompletionHandler> {
+public:
+    HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    ComPtr<IAudioClient> client;
+    HRESULT hr = E_FAIL;
+    STDMETHOD(ActivateCompleted)(IActivateAudioInterfaceAsyncOperation* op) override {
+        HRESULT act = E_FAIL;
+        ComPtr<IUnknown> unk;
+        hr = op->GetActivateResult(&act, &unk);
+        if (SUCCEEDED(hr)) hr = act;
+        if (SUCCEEDED(hr)) hr = unk.As(&client);
+        SetEvent(done);
+        return S_OK;
+    }
+};
+
+static int fail(const char* what, HRESULT hr) {
+    fprintf(stderr, "%s 0x%08lx\n", what, (unsigned long)hr);
+    return 1;
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc < 3) { fprintf(stderr, "usage: proccap <pid> <include|exclude>\n"); return 2; }
+    DWORD pid = (DWORD)_wtoi(argv[1]);
+    bool include = wcscmp(argv[2], L"include") == 0;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    _setmode(_fileno(stdout), _O_BINARY);
+
+    AUDIOCLIENT_ACTIVATION_PARAMS ap = {};
+    ap.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    ap.ProcessLoopbackParams.TargetProcessId = pid;
+    ap.ProcessLoopbackParams.ProcessLoopbackMode =
+        include ? PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE : PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
+    PROPVARIANT pv = {};
+    pv.vt = VT_BLOB;
+    pv.blob.cbSize = sizeof(ap);
+    pv.blob.pBlobData = (BYTE*)&ap;
+
+    auto h = Make<Handler>();
+    ComPtr<IActivateAudioInterfaceAsyncOperation> op;
+    HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &pv, h.Get(), &op);
+    if (FAILED(hr)) return fail("activate", hr);
+    if (WaitForSingleObject(h->done, 10000) != WAIT_OBJECT_0) return fail("activate timeout", E_FAIL);
+    if (FAILED(h->hr)) return fail("activate result", h->hr);
+
+    // 先要 16k 單聲道；不行就用 48k 雙聲道自己轉
+    bool down = false;
+    WAVEFORMATEX wf = {};
+    wf.wFormatTag = WAVE_FORMAT_PCM; wf.nChannels = 1; wf.nSamplesPerSec = 16000; wf.wBitsPerSample = 16;
+    wf.nBlockAlign = 2; wf.nAvgBytesPerSec = 32000;
+    DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+    hr = h->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 2000000, 0, &wf, nullptr);
+    if (FAILED(hr)) {
+        // 同一個 client 初始化失敗就要重新取得
+        auto h2 = Make<Handler>();
+        ComPtr<IActivateAudioInterfaceAsyncOperation> op2;
+        hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &pv, h2.Get(), &op2);
+        if (FAILED(hr)) return fail("activate2", hr);
+        WaitForSingleObject(h2->done, 10000);
+        if (FAILED(h2->hr)) return fail("activate2 result", h2->hr);
+        h = h2;
+        wf.nChannels = 2; wf.nSamplesPerSec = 48000; wf.nBlockAlign = 4; wf.nAvgBytesPerSec = 192000;
+        hr = h->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2000000, 0, &wf, nullptr);
+        if (FAILED(hr)) return fail("initialize", hr);
+        down = true;
+    }
+    HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    hr = h->client->SetEventHandle(ev);
+    if (FAILED(hr)) return fail("event", hr);
+    ComPtr<IAudioCaptureClient> cap;
+    hr = h->client->GetService(IID_PPV_ARGS(&cap));
+    if (FAILED(hr)) return fail("service", hr);
+    hr = h->client->Start();
+    if (FAILED(hr)) return fail("start", hr);
+    fprintf(stderr, "ok %s\n", down ? "48000x2" : "16000x1");
+    fflush(stderr);
+
+    std::vector<short> out;
+    int phase = 0;
+    for (;;) {
+        WaitForSingleObject(ev, 200);
+        UINT32 n = 0;
+        while (SUCCEEDED(cap->GetNextPacketSize(&n)) && n > 0) {
+            BYTE* data = nullptr; UINT32 frames = 0; DWORD fl = 0;
+            if (FAILED(cap->GetBuffer(&data, &frames, &fl, nullptr, nullptr))) break;
+            const short* s = (const short*)data;
+            bool silent = (fl & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
+            if (!down) {
+                out.assign(frames, 0);
+                if (!silent) memcpy(out.data(), s, frames * 2);
+            } else {  // 48k 雙聲道 → 16k 單聲道（每 3 點平均一次）
+                out.clear();
+                for (UINT32 i = 0; i < frames; i++) {
+                    if (phase == 0) {
+                        int acc = 0, cnt = 0;
+                        for (UINT32 k = i; k < i + 3 && k < frames; k++) { if (!silent) acc += (s[2 * k] + s[2 * k + 1]) / 2; cnt++; }
+                        out.push_back((short)(cnt ? acc / cnt : 0));
+                    }
+                    phase = (phase + 1) % 3;
+                }
+            }
+            cap->ReleaseBuffer(frames);
+            if (!out.empty() && fwrite(out.data(), 2, out.size(), stdout) != out.size()) return 0;  // 主程式關了就結束
+            fflush(stdout);
+        }
+    }
+}
