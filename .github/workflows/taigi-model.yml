@@ -46,11 +46,11 @@ jobs:
             echo "NEW=0" >> $GITHUB_ENV
           else
             pip install --extra-index-url https://download.pytorch.org/whl/cpu torch
-            ct2-transformers-converter --model $SRC --output_dir taigi --quantization int8
+            ct2-transformers-converter --model $SRC --output_dir taigi --quantization int8 --copy_files preprocessor_config.json --force
             echo "NEW=1" >> $GITHUB_ENV
           fi
           ls -la taigi
-          for f in config.json vocabulary.json model.bin; do test -f taigi/$f; done
+          for f in config.json vocabulary.json preprocessor_config.json model.bin; do test -f taigi/$f; done
       - name: 測試
         run: |
           mkdir -p wavs
@@ -60,7 +60,7 @@ jobs:
       - name: 發佈（只有第一次）
         if: env.NEW == '1'
         run: |
-          gh release create $TAG taigi/config.json taigi/vocabulary.json taigi/model.bin --latest=false \
+          gh release create $TAG taigi/config.json taigi/vocabulary.json taigi/preprocessor_config.json taigi/model.bin --latest=false \
             --title "台語辨識模型（Breeze-ASR-26，CTranslate2 int8）" \
             --notes "電腦版「台語」辨識用的模型，程式會自動下載，不用手動下載。
           來源：MediaTek Research（聯發科創新基地）Breeze-ASR-26 https://huggingface.co/$SRC ，授權 ${{ steps.card.outputs.license }}。本檔只做格式轉換（CTranslate2 int8 量化），未修改模型內容。"

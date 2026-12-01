@@ -21,8 +21,10 @@ def read(p):
 
 x = read(wav_dir / "zh.wav")
 from transformers import WhisperFeatureExtractor  # noqa: E402
-ref = WhisperFeatureExtractor(feature_size=80)(x, sampling_rate=16000, return_tensors="np").input_features[0]
-mine = log_mel(x)
+fe = WhisperFeatureExtractor.from_pretrained(model_dir)
+print("梅爾頻帶", fe.feature_size)
+ref = fe(x, sampling_rate=16000, return_tensors="np").input_features[0]
+mine = log_mel(x, fe.feature_size)
 diff = float(np.abs(ref - mine).max())
 print("mel 差異", diff, ref.shape, mine.shape)
 assert ref.shape == mine.shape and diff < 2e-3

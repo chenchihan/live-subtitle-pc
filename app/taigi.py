@@ -1,6 +1,7 @@
 """台語辨識：聯發科創新基地 Breeze-ASR-26（Whisper large-v2 微調，聽台語直接寫成中文字，可夾雜華語）。
 模型轉成 CTranslate2 int8（約 1.6GB），全部在電腦上跑，不上傳。
 不用 transformers / torch：梅爾頻譜和 token 解碼都在這裡用 numpy 自己算。"""
+import json
 import os
 
 import numpy as np
@@ -40,15 +41,14 @@ def mel_filters(n_mels=N_MELS):
     return w.astype(np.float32)
 
 
-_FILT = None
+_FILT = {}
 _WIN = np.hanning(N_FFT + 1)[:-1].astype(np.float32)
 
 
-def log_mel(audio: np.ndarray) -> np.ndarray:
-    """16kHz float32 → (80, 3000)，和 OpenAI Whisper 的特徵一致（不足 30 秒補零）"""
-    global _FILT
-    if _FILT is None:
-        _FILT = mel_filters()
+def log_mel(audio: np.ndarray, n_mels: int = N_MELS) -> np.ndarray:
+    """16kHz float32 → (80 或 128, 3000)，和 OpenAI Whisper 的特徵一致（不足 30 秒補零）"""
+    if n_mels not in _FILT:
+        _FILT[n_mels] = mel_filters(n_mels)
     x = np.zeros(N_SAMPLES, dtype=np.float32)
     a = audio[:N_SAMPLES]
     x[:len(a)] = a
@@ -57,7 +57,7 @@ def log_mel(audio: np.ndarray) -> np.ndarray:
     frames = np.lib.stride_tricks.as_strided(x, (n, N_FFT), (x.strides[0] * HOP, x.strides[0]))
     spec = np.abs(np.fft.rfft(frames * _WIN, axis=1)) ** 2
     spec = spec[:-1].T                       # (201, 3000)
-    m = np.log10(np.maximum(_FILT @ spec, 1e-10))
+    m = np.log10(np.maximum(_FILT[n_mels] @ spec, 1e-10))
     m = np.maximum(m, m.max() - 8.0)
     return ((m + 4.0) / 4.0).astype(np.float32)
 
@@ -113,12 +113,18 @@ class Taigi:
 
     def __init__(self, model_dir: str, threads: int = 0):
         import ctranslate2
+        self.n_mels = N_MELS
+        try:  # large-v3 系列用 128 個梅爾頻帶
+            with open(os.path.join(model_dir, "preprocessor_config.json"), encoding="utf-8") as fp:
+                self.n_mels = int(json.load(fp).get("feature_size", N_MELS))
+        except Exception:
+            pass
         threads = threads or max(2, (os.cpu_count() or 4) - 1)
         self.m = ctranslate2.models.Whisper(model_dir, device="cpu", compute_type="int8", intra_threads=threads)
 
     def transcribe(self, audio: np.ndarray) -> str:
         import ctranslate2
-        f = ctranslate2.StorageView.from_array(log_mel(audio)[None])
+        f = ctranslate2.StorageView.from_array(log_mel(audio, self.n_mels)[None])
         r = self.m.generate(f, [self.PROMPT], beam_size=1, max_length=224, suppress_blank=True,
                             repetition_penalty=1.1, no_repeat_ngram_size=0)
         return _squash(detok(r[0].sequences[0]))

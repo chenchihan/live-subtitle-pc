@@ -18,7 +18,7 @@ GROUPS = {
                 ["small-tokens.txt", "small-encoder.int8.onnx", "small-decoder.int8.onnx"]),
     # 由 .github/workflows/taigi-model.yml 從 MediaTek-Research/Breeze-ASR-26 轉成 CTranslate2 int8 後發佈
     "taigi": ("https://github.com/steve19860004/live-subtitle-pc/releases/download/taigi-model-v1",
-              ["config.json", "vocabulary.json", "model.bin"]),
+              ["config.json", "vocabulary.json", "preprocessor_config.json", "model.bin"]),
 }
 BASE = ["asr", "mt"]
 SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600}
