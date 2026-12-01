@@ -13,20 +13,16 @@ from .paths import asset
 
 
 def audio_apps():
-    """目前有在出聲音（或開著音訊）的程式名稱清單"""
+    """目前有開著音訊的程式名稱清單（由 proccap.exe list 列出，不用額外的 COM 套件）"""
     names = []
     try:
-        from pycaw.pycaw import AudioUtilities
-        for s in AudioUtilities.GetAllSessions():
-            p = s.Process
-            if p is None:
-                continue
-            try:
-                n = p.name()
-            except Exception:
-                continue
-            if n and n not in names:
-                names.append(n)
+        out = subprocess.run([asset("proccap.exe"), "list"], capture_output=True, timeout=5,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.decode("utf-8", "ignore")
+        for line in out.splitlines():
+            if "\t" in line:
+                n = line.split("\t", 1)[1].strip()
+                if n and n.lower() not in ("audiodg.exe",) and n not in names:
+                    names.append(n)
     except Exception:
         pass
     return sorted(names, key=str.lower)

@@ -1,4 +1,5 @@
-// proccap.exe <pid> <include|exclude>
+// proccap.exe <pid> <include|exclude>   錄音
+// proccap.exe list                     列出目前有音訊工作階段的程式（每行：pid<TAB>exe 名稱）
 // 用 Windows「單一程式聲音擷取」（Process Loopback，Win10 build 20348 / Win11 以上）
 // 只錄某個程式（含它的子程式）的聲音，或錄「除了某程式以外」的聲音。
 // 輸出到 stdout：16kHz、單聲道、16 位元 PCM。錯誤訊息寫到 stderr，回傳碼非 0。
@@ -6,6 +7,8 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <audioclientactivationparams.h>
+#include <audiopolicy.h>
+#include <string>
 #include <wrl/implements.h>
 #include <cstdio>
 #include <vector>
@@ -35,7 +38,44 @@ static int fail(const char* what, HRESULT hr) {
     return 1;
 }
 
+static int list_sessions() {
+    ComPtr<IMMDeviceEnumerator> en;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)))) return 1;
+    ComPtr<IMMDeviceCollection> devs;
+    if (FAILED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &devs))) return 1;
+    UINT nd = 0; devs->GetCount(&nd);
+    for (UINT d = 0; d < nd; d++) {
+        ComPtr<IMMDevice> dev; if (FAILED(devs->Item(d, &dev))) continue;
+        ComPtr<IAudioSessionManager2> mgr;
+        if (FAILED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)mgr.GetAddressOf()))) continue;
+        ComPtr<IAudioSessionEnumerator> se; if (FAILED(mgr->GetSessionEnumerator(&se))) continue;
+        int n = 0; se->GetCount(&n);
+        for (int i = 0; i < n; i++) {
+            ComPtr<IAudioSessionControl> c; if (FAILED(se->GetSession(i, &c))) continue;
+            ComPtr<IAudioSessionControl2> c2; if (FAILED(c.As(&c2))) continue;
+            DWORD pid = 0; c2->GetProcessId(&pid);
+            if (!pid) continue;
+            HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!ph) continue;
+            wchar_t path[MAX_PATH]; DWORD len = MAX_PATH;
+            if (QueryFullProcessImageNameW(ph, 0, path, &len)) {
+                std::wstring p(path, len);
+                std::wstring name = p.substr(p.find_last_of(L"\\") + 1);
+                char buf[MAX_PATH * 3];
+                int m = WideCharToMultiByte(CP_UTF8, 0, name.c_str(), -1, buf, sizeof(buf), nullptr, nullptr);
+                if (m > 0) printf("%lu\t%s\n", (unsigned long)pid, buf);
+            }
+            CloseHandle(ph);
+        }
+    }
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
+    if (argc >= 2 && wcscmp(argv[1], L"list") == 0) {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        return list_sessions();
+    }
     if (argc < 3) { fprintf(stderr, "usage: proccap <pid> <include|exclude>\n"); return 2; }
     DWORD pid = (DWORD)_wtoi(argv[1]);
     bool include = wcscmp(argv[2], L"include") == 0;
