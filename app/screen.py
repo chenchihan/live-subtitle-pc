@@ -11,7 +11,7 @@ from .paths import MODEL_DIR
 
 # 影片語言 → RapidOCR（PP-OCRv5 mobile）文字辨識模型
 OCR_LANG = {
-    "auto": "ch", "multi": "ch", "ja": "ch", "zh": "ch", "yue": "ch",  # v5 中文模型同時認得中、日、英
+    "auto": "ch", "multi": "ch", "ja": "ch", "zh": "ch", "yue": "ch", "nan": "ch",  # v5 中文模型同時認得中、日、英
     "en": "en", "ko": "korean",
     "ru": "cyrillic", "uk": "cyrillic", "ar": "arabic", "hi": "devanagari", "th": "th",
 }

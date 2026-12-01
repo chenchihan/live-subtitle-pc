@@ -75,8 +75,8 @@ class Controller:
     def start(self):
         if not models.all_ready(self.cfg["lang"], self.cfg["source"]):
             self.panel.show_normal()
-            msg = ("這個語言要用多語言模型，請先在 ② 按「下載模型」（約 375MB）。" if all(models.ready(g) for g in models.BASE)
-                   else "第一次使用請先按「下載模型」（約 860MB），下載完成後就能開字幕。")
+            name, size = models.missing(self.cfg["lang"], self.cfg["source"])
+            msg = f"請先在 ② 按「下載{name}」（{size}），下載完成後就能開字幕。"
             QMessageBox.information(self.panel, APP_NAME, msg)
             return
         self.sub.show()
@@ -87,7 +87,7 @@ class Controller:
 
         def boot():
             try:
-                if self.trans is None:
+                if self.trans is None and not (self.cfg["lang"] == "nan" and self.cfg["source"] != "screen"):
                     self.b.notice.emit("載入翻譯模型中…")
                     t = Translator()
                     t.load()
@@ -174,7 +174,7 @@ class Controller:
                         continue  # 已經有更新的句子，丟掉舊的即時字幕
                     _, text, tag = lv
                     lang = lang_of(tag, text, self.cfg["lang"])
-                    zh = self.trans.translate(text, lang) if self.trans else ""
+                    zh = s2t.convert(text) if lang == "zh" else self.trans.translate(text, lang) if self.trans else ""
                     if lv[0] == self.live_seq:
                         self.b.live.emit("" if lang == "zh" else text, zh)
                 else:
@@ -183,7 +183,7 @@ class Controller:
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
                     zh = self.gem.translate(text, lang) if lang != "zh" else None
                     if zh is None:
-                        zh = self.trans.translate(text, lang) if self.trans else ""
+                        zh = s2t.convert(text) if lang == "zh" else self.trans.translate(text, lang) if self.trans else ""
                     orig = "" if lang == "zh" else text
                     self.b.final.emit(orig, zh, True)
                     self.log.add(orig, zh, dur)
@@ -263,7 +263,7 @@ class Panel(QWidget):
         gl.addWidget(self.mlabel)
         gl.addWidget(self.bar)
         gl.addWidget(self.dl_btn)
-        gl.addWidget(hint("辨識：SenseVoice（中／英／日／韓／粵，自動判斷語言）；其他語言用 Whisper 多語言模型（選到才需要下載，約 375MB）。"
+        gl.addWidget(hint("辨識：SenseVoice（中／英／日／韓／粵，自動判斷語言）；其他語言用 Whisper 多語言模型（選到才需要下載，約 375MB）；台語用 Breeze-ASR-26（選到才下載，約 1.6GB）。"
                           "翻譯：Meta NLLB-200。全部在電腦上執行，不上傳、不限次數。下載中斷再按一次會接續。"))
         v.addWidget(g)
 
@@ -507,6 +507,9 @@ class Panel(QWidget):
         if self.c.cfg["source"] == "screen":
             self.lang_hint.setText("讀畫面支援：中、英、日、韓、俄、阿拉伯、印地、泰文，以及法德西越印尼等拉丁字母語言。"
                                    "「自動偵測」時拉丁字母一律當英文，看法文、西班牙文等請直接選該語言。")
+        elif self.c.cfg["lang"] == "nan":
+            self.lang_hint.setText("台語用聯發科 Breeze-ASR-26 模型，聽台語直接寫成中文字（夾雜華語也可以）。"
+                                   "模型較大，講完一句才出字，建議 8 核心以上的電腦；第一次要在 ② 下載約 1.6GB。準確度約七成，俗語、人名可能寫錯。")
         elif need_whisper(self.c.cfg["lang"]):
             self.lang_hint.setText("這個語言用 Whisper 多語言模型（約 99 種語言），比較慢，講完一句才出字。第一次要在 ② 下載約 375MB。")
         else:
@@ -537,10 +540,8 @@ class Panel(QWidget):
         if self.c.screen:
             self.scr_status.setText("狀態：" + self.c.screen.status)
         ready = models.all_ready(self.c.cfg["lang"], self.c.cfg["source"])
-        if self.c.cfg["source"] == "screen":
-            self.dl_btn.setText("下載翻譯模型（約 630MB）")
-        else:
-            self.dl_btn.setText("下載多語言模型（約 375MB）" if all(models.ready(g) for g in models.BASE) else "下載模型（約 860MB）")
+        name, size = models.missing(self.c.cfg["lang"], self.c.cfg["source"])
+        self.dl_btn.setText(f"下載{name}（{size}）")
         self.dl_btn.setVisible(not ready)
         self.dl_btn.setEnabled(not d.running)
         self.bar.setVisible(d.running)
@@ -629,6 +630,9 @@ def _selftest():
     import onnxruntime
     onnxruntime.InferenceSession(asset("silero_vad.onnx"), providers=["CPUExecutionProvider"])
     assert s2t.convert("视频软件") == "影片軟體", s2t.convert("视频软件")
+    import numpy as _np
+    from .taigi import log_mel
+    assert log_mel(_np.zeros(16000, dtype=_np.float32)).shape == (80, 3000)
     assert os.path.exists(asset("silero_vad.onnx"))
     app = QApplication.instance() or QApplication(sys.argv)
     w = SubtitleWindow(Config())

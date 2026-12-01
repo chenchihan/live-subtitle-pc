@@ -1,0 +1,66 @@
+# 台語辨識模型：把聯發科創新基地 Breeze-ASR-26 轉成 CTranslate2 int8，測試後發佈到 Releases（taigi-model-v1）。
+# 已經發佈過就直接下載來測試，不會重複上傳。
+name: taigi-model
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/taigi-model.yml", "app/taigi.py", "tests/taigi_test.py"]
+permissions: { contents: write }
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: taigi-model-v1
+      SRC: MediaTek-Research/Breeze-ASR-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
+      - name: Install
+        run: pip install ctranslate2 "numpy<2.3" huggingface_hub transformers
+      - name: 模型卡與授權
+        id: card
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import model_info, hf_hub_download
+          src = os.environ["SRC"]
+          i = model_info(src)
+          lic = (i.card_data or {}).get("license") if i.card_data else None
+          print("LICENSE:", lic)
+          print("FILES:", [(s.rfilename) for s in i.siblings])
+          print(open(hf_hub_download(src, "README.md"), encoding="utf-8").read()[:8000])
+          open(os.environ["GITHUB_OUTPUT"], "a").write(f"license={lic}\n")
+          ok = str(lic).lower() in ("apache-2.0", "mit", "cc-by-4.0", "bsd-3-clause")
+          if not ok:
+              raise SystemExit(f"授權不是可再散布的寬鬆授權：{lic}，停止發佈")
+          PY
+      - name: 下載或轉檔
+        run: |
+          mkdir -p taigi
+          if gh release view $TAG >/dev/null 2>&1; then
+            gh release download $TAG -D taigi
+            echo "NEW=0" >> $GITHUB_ENV
+          else
+            pip install --extra-index-url https://download.pytorch.org/whl/cpu torch
+            ct2-transformers-converter --model $SRC --output_dir taigi --quantization int8
+            echo "NEW=1" >> $GITHUB_ENV
+          fi
+          ls -la taigi
+          for f in config.json vocabulary.json model.bin; do test -f taigi/$f; done
+      - name: 測試
+        run: |
+          mkdir -p wavs
+          SV=https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/test_wavs
+          for w in zh en; do curl -fsSL -o wavs/$w.wav $SV/$w.wav; done
+          python tests/taigi_test.py taigi wavs
+      - name: 發佈（只有第一次）
+        if: env.NEW == '1'
+        run: |
+          gh release create $TAG taigi/config.json taigi/vocabulary.json taigi/model.bin --latest=false \
+            --title "台語辨識模型（Breeze-ASR-26，CTranslate2 int8）" \
+            --notes "電腦版「台語」辨識用的模型，程式會自動下載，不用手動下載。
+          來源：MediaTek Research（聯發科創新基地）Breeze-ASR-26 https://huggingface.co/$SRC ，授權 ${{ steps.card.outputs.license }}。本檔只做格式轉換（CTranslate2 int8 量化），未修改模型內容。"

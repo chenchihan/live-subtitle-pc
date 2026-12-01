@@ -3,6 +3,7 @@
 電腦正在播放的**任何聲音**（瀏覽器、PotPlayer、VLC、LINE 通話、遊戲…）自動上**台灣繁體中文字幕**。
 
 - 辨識：[SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（透過 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)），中／英／日／韓／粵，自動判斷語言；其他語言（法、德、西、俄、越、泰、印尼…）用 Whisper small 多語言模型
+- **台語**：聯發科創新基地 [Breeze-ASR-26](https://huggingface.co/MediaTek-Research/Breeze-ASR-26)（Whisper large-v2 微調），聽台語直接寫成中文字，可夾雜華語；選「台語」時才下載（約 1.6GB），建議 8 核心以上的電腦
 - 翻譯：Meta [NLLB-200](https://huggingface.co/facebook/nllb-200-distilled-600M)（CTranslate2 int8），20 多種語言 → 繁中，再用 OpenCC 轉台灣用語
 - **讀畫面字幕**：影片本身有字幕（YouTube CC、遊戲字幕）時，直接讀字幕文字（[RapidOCR](https://github.com/RapidAI/RapidOCR)）再翻譯，可自動找字幕位置或手動框選
 - 全部在電腦上執行，不上傳、免費、不限次數
@@ -20,7 +21,7 @@
 
 ## 授權
 
-程式碼 GPLv3。簡繁字典來自 OpenCC（Apache 2.0）。SenseVoice 模型依其授權；NLLB-200 模型為 CC-BY-NC 4.0（**限非商業使用**），模型於第一次使用時另行下載，不包含在本程式內。© 2026 steve19860004
+程式碼 GPLv3。簡繁字典來自 OpenCC（Apache 2.0）。SenseVoice 模型依其授權；Breeze-ASR-26 依其授權（本專案只轉成 CTranslate2 格式）；NLLB-200 模型為 CC-BY-NC 4.0（**限非商業使用**），模型於第一次使用時另行下載，不包含在本程式內。© 2026 steve19860004
 
 ## ☕ 支持開發・回報問題
 

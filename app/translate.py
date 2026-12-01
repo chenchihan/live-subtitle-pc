@@ -26,7 +26,7 @@ def lang_of(tag: str, text: str, setting: str) -> str:
         return "zh"
     if t in NLLB:
         return t
-    if setting in ("zh", "yue"):
+    if setting in ("zh", "yue", "nan"):
         return "zh"
     if setting not in ("auto", "multi"):
         return setting

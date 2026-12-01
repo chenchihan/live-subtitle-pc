@@ -48,19 +48,20 @@ LANGS = {
     "auto": "自動偵測（中英日韓粵，最快）",
     "multi": "自動偵測（全部語言）",
     "en": "英文", "ja": "日文", "ko": "韓文", "zh": "中文（簡體影片轉繁體）", "yue": "粵語",
+    "nan": "台語（直接出中文字幕，需較快的電腦）",
     "fr": "法文", "de": "德文", "es": "西班牙文", "pt": "葡萄牙文", "it": "義大利文",
     "ru": "俄文", "uk": "烏克蘭文", "pl": "波蘭文", "nl": "荷蘭文", "sv": "瑞典文",
     "tr": "土耳其文", "ar": "阿拉伯文", "hi": "印地文",
     "vi": "越南文", "th": "泰文", "id": "印尼文", "ms": "馬來文", "tl": "菲律賓文",
 }
-LANG_LABEL = {**LANGS, "auto": "自動偵測", "multi": "自動偵測（全語言）", "zh": "中文"}
+LANG_LABEL = {**LANGS, "auto": "自動偵測", "multi": "自動偵測（全語言）", "zh": "中文", "nan": "台語"}
 
 # SenseVoice 支援的語言；其他語言改用 Whisper 多語言模型
 SENSE_LANGS = {"auto", "en", "ja", "ko", "zh", "yue"}
 
 
 def need_whisper(lang: str) -> bool:
-    return lang not in SENSE_LANGS
+    return lang not in SENSE_LANGS and lang != "nan"
 
 
 def live_interval(mode: str) -> float:

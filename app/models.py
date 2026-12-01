@@ -1,4 +1,5 @@
-"""模型下載（續傳＋鏡像站）：SenseVoice 辨識（約 230MB）、NLLB 翻譯（約 630MB）、選用 Whisper 多語言辨識（約 375MB）。"""
+"""模型下載（續傳＋鏡像站）：SenseVoice 辨識（約 230MB）、NLLB 翻譯（約 630MB）、選用 Whisper 多語言辨識（約 375MB）、
+選用台語辨識 Breeze-ASR-26（約 1.6GB，放在本專案 GitHub Releases）。"""
 import threading
 import urllib.error
 import urllib.request
@@ -15,15 +16,37 @@ GROUPS = {
            ["config.json", "shared_vocabulary.txt", "sentencepiece.bpe.model", "model.bin"]),
     "whisper": ("csukuangfj/sherpa-onnx-whisper-small",
                 ["small-tokens.txt", "small-encoder.int8.onnx", "small-decoder.int8.onnx"]),
+    # 由 .github/workflows/taigi-model.yml 從 MediaTek-Research/Breeze-ASR-26 轉成 CTranslate2 int8 後發佈
+    "taigi": ("https://github.com/steve19860004/live-subtitle-pc/releases/download/taigi-model-v1",
+              ["config.json", "vocabulary.json", "model.bin"]),
 }
 BASE = ["asr", "mt"]
+SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600}
+NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語"}
 
 
 def needed(lang: str, source: str = "audio"):
     from .config import need_whisper
     if source == "screen":
         return ["mt"]  # 讀畫面只需要翻譯模型（文字辨識模型約 20MB 會自動下載）
+    if lang == "nan":
+        return ["taigi"]  # 台語直接辨識成中文字，不用翻譯
     return BASE + (["whisper"] if need_whisper(lang) else [])
+
+
+def missing(lang: str, source: str = "audio"):
+    """還沒下載的部分 → ("台語模型", "約 1.6GB")"""
+    miss = [g for g in needed(lang, source) if not ready(g)]
+    mb = sum(SIZE_MB[g] for g in miss)
+    size = f"約 {mb / 1000:.1f}GB" if mb >= 1000 else f"約 {mb}MB"
+    name = "模型" if set(miss) >= set(BASE) else "、".join(NAME[g] for g in miss) + "模型"
+    return name, size
+
+
+def urls(repo: str, f: str):
+    if repo.startswith("https://"):
+        return [f"{repo}/{f}"]
+    return [f"{h}/{repo}/resolve/main/{f}" for h in HOSTS]
 
 
 def group_dir(g: str) -> Path:
@@ -54,7 +77,7 @@ class Downloader:
 
     def text(self) -> str:
         if all_ready(self.cfg["lang"], self.cfg["source"]):
-            w = "（含多語言模型）" if "whisper" in self.groups() else ""
+            w = "（含多語言模型）" if "whisper" in self.groups() else "（台語模型）" if "taigi" in self.groups() else ""
             return f"模型：已下載完成{w}"
         if self.running:
             mb = lambda b: b // 1_048_576
@@ -62,9 +85,8 @@ class Downloader:
             return f"下載中 {self.current}… {mb(self.done)} / {mb(self.total) or '?'} MB{pct}"
         if self.error:
             return f"下載失敗：{self.error}（再按一次會接續下載）"
-        if all(ready(g) for g in BASE):
-            return "這個語言需要多語言模型（約 375MB），請按下載"
-        return "尚未下載模型（約 860MB，第一次使用需要）"
+        name, size = missing(self.cfg["lang"], self.cfg["source"])
+        return f"尚未下載{name}（{size}），請按下載"
 
     def start(self, on_end=None):
         if self.running or all_ready(self.cfg["lang"], self.cfg["source"]):
@@ -110,9 +132,9 @@ class Downloader:
                 if dest.exists():
                     total += dest.stat().st_size
                     continue
-                for h in HOSTS:
+                for u in urls(repo, f):
                     try:
-                        total += self._head(f"{h}/{repo}/resolve/main/{f}")
+                        total += self._head(u)
                         break
                     except Exception:
                         pass
@@ -123,9 +145,9 @@ class Downloader:
             self.done += dest.stat().st_size
             return
         last = None
-        for h in HOSTS:
+        for u in urls(repo, f):
             try:
-                self._fetch_one(f"{h}/{repo}/resolve/main/{f}", dest)
+                self._fetch_one(u, dest)
                 return
             except Exception as e:
                 last = e

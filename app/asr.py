@@ -1,5 +1,6 @@
 """電腦上辨識＋ Silero VAD 切句：
-中英日韓粵用 SenseVoice（快、邊講邊出字）；其他語言用 Whisper small 多語言模型（約 99 種語言，講完一句才出字）。"""
+中英日韓粵用 SenseVoice（快、邊講邊出字）；其他語言用 Whisper small 多語言模型（約 99 種語言，講完一句才出字）；
+台語用 Breeze-ASR-26（直接寫成中文字，講完一句才出字，需要較快的電腦）。"""
 import queue
 import re
 import threading
@@ -47,8 +48,15 @@ class Recognizer:
         import sherpa_onnx
         lang = self.cfg["lang"]
         whisper = need_whisper(lang)
+        taigi = lang == "nan"
         slid = None
-        if whisper:
+        tg = None
+        if taigi:
+            self.on_notice("載入台語模型中（約 1.6GB，要等一下）…")
+            from .taigi import Taigi
+            tg = Taigi(str(models.group_dir("taigi")))
+            rec = None
+        elif whisper:
             self.on_notice("載入多語言模型中…")
             w = models.group_dir("whisper")
             enc, dec = str(w / "small-encoder.int8.onnx"), str(w / "small-decoder.int8.onnx")
@@ -72,13 +80,15 @@ class Recognizer:
         vc.silero_vad.threshold = 0.45
         vc.silero_vad.min_silence_duration = 0.25
         vc.silero_vad.min_speech_duration = 0.25
-        vc.silero_vad.max_speech_duration = 8.0 if whisper else 6.0
+        vc.silero_vad.max_speech_duration = 15.0 if taigi else 8.0 if whisper else 6.0
         vc.silero_vad.window_size = 512
         vc.sample_rate = 16000
         vad = sherpa_onnx.VoiceActivityDetector(vc, buffer_size_in_seconds=30)
         self.on_notice("辨識引擎就緒，等待聲音…")
 
         def decode(x):
+            if tg is not None:
+                return tg.transcribe(x), "zh"
             s = rec.create_stream()
             s.accept_waveform(16000, x)
             rec.decode_stream(s)
@@ -96,7 +106,7 @@ class Recognizer:
             return TAG.sub("", r.text).strip(), tag
 
         def useful(t):
-            return t and any(c.isalnum() for c in t) and not (whisper and any(h in t.lower() for h in HALLU))
+            return t and any(c.isalnum() for c in t) and not ((whisper or taigi) and any(h in t.lower() for h in HALLU))
 
         buf = np.zeros(0, dtype=np.float32)
         live = np.zeros(0, dtype=np.float32)
@@ -107,6 +117,14 @@ class Recognizer:
                 chunk = self.q.get(timeout=0.2)
             except queue.Empty:
                 continue
+            if taigi and not self.q.empty():  # 上一句辨識時累積的聲音一次收進來，才能合併成一次辨識
+                more = [chunk]
+                while not self.q.empty():
+                    try:
+                        more.append(self.q.get_nowait())
+                    except queue.Empty:
+                        break
+                chunk = np.concatenate(more)
             buf = np.concatenate([buf, chunk])
             n = len(buf) // 512 * 512
             for i in range(0, n, 512):
@@ -114,11 +132,25 @@ class Recognizer:
             buf = buf[n:]
 
             finished = False
+            segs = []
             while not vad.empty():
-                seg = np.array(vad.front.samples, dtype=np.float32)
+                segs.append(np.array(vad.front.samples, dtype=np.float32))
                 vad.pop()
                 finished = True
-                if self.q.qsize() > 40:   # 落後太多：跳過舊句子
+            if taigi:
+                # 台語模型每次都要算滿 30 秒，很吃電腦：把排隊中的幾句合成一次辨識（最多約 28 秒）
+                merged, cur = [], []
+                gap = np.zeros(3200, dtype=np.float32)
+                for sg in segs:
+                    if cur and sum(len(c) for c in cur) + len(sg) > 28 * 16000:
+                        merged.append(np.concatenate(cur))
+                        cur = []
+                    cur += ([gap] if cur else []) + [sg]
+                if cur:
+                    merged.append(np.concatenate(cur))
+                segs = merged
+            for seg in segs:
+                if self.q.qsize() > (300 if taigi else 40):   # 落後太多：跳過舊句子
                     continue
                 t, l = decode(seg)
                 if useful(t):
@@ -127,7 +159,7 @@ class Recognizer:
                 live = np.zeros(0, dtype=np.float32)
                 continue
 
-            iv = 0.0 if whisper else {"fast": 0.6, "stable": 0.0}.get(self.cfg["live_mode"], 1.5)
+            iv = 0.0 if (whisper or taigi) else {"fast": 0.6, "stable": 0.0}.get(self.cfg["live_mode"], 1.5)
             if vad.is_speech_detected():
                 if len(live) == 0:
                     live = pre
