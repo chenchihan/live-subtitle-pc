@@ -15,6 +15,9 @@ DEFAULTS = {
     "source": "audio",       # audio 聽聲音 / screen 讀畫面字幕
     "region": None,          # 手動框的字幕範圍 [l, t, r, b]（比例），None = 自動找
     "region_auto": True,
+    "gemini_tr": False,      # Gemini 輔助翻譯（只送辨識好的文字）
+    "gemini_key": "",
+    "gemini_model": "gemini-3.5-flash-lite",
 }
 
 _FILE = DATA_DIR / "config.json"

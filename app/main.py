@@ -8,7 +8,7 @@ import webbrowser
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGroupBox,
-                               QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                                QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
@@ -49,6 +49,8 @@ class Controller:
         self.cap = None
         self.asr = None
         self.tq = queue.Queue()
+        from .gemini import GeminiTranslator
+        self.gem = GeminiTranslator(self.cfg, lambda m: self.b.notice.emit(m))
         self.latest_live = None
         self.live_seq = 0
         self.log = transcript.Transcript()
@@ -174,7 +176,10 @@ class Controller:
                 else:
                     _, text, tag, dur = job
                     lang = lang_of(tag, text, self.cfg["lang"])
-                    zh = self.trans.translate(text, lang) if self.trans else ""
+                    # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
+                    zh = self.gem.translate(text, lang) if lang != "zh" else None
+                    if zh is None:
+                        zh = self.trans.translate(text, lang) if self.trans else ""
                     orig = "" if lang == "zh" else text
                     self.b.final.emit(orig, zh, True)
                     self.log.add(orig, zh, dur)
@@ -292,6 +297,27 @@ class Panel(QWidget):
         lang.currentIndexChanged.connect(lambda i: (self.set_restart("lang", keys[i]), self.lang_note(), self.refresh_model()))
         gl.addWidget(lang)
         gl.addWidget(self.lang_hint)
+        gem = QCheckBox("Gemini 輔助翻譯（翻得比較通順自然）", checked=cfg["gemini_tr"])
+        gem_box = QWidget()
+        gb = QVBoxLayout(gem_box)
+        gb.setContentsMargins(0, 0, 0, 0)
+        key = QLineEdit(cfg["gemini_key"])
+        key.setEchoMode(QLineEdit.Password)
+        key.setPlaceholderText("Gemini API Key（到 aistudio.google.com 免費申請）")
+        key.textChanged.connect(lambda t: cfg.set("gemini_key", t.strip()))
+        mdl = QLineEdit(cfg["gemini_model"])
+        mdl.setPlaceholderText("模型名稱")
+        mdl.textChanged.connect(lambda t: cfg.set("gemini_model", t.strip()))
+        gb.addWidget(key)
+        gb.addWidget(mdl)
+        gb.addWidget(hint("辨識照樣在電腦上做，只把辨識好的「一句文字」送給 Gemini 翻譯，不送聲音、額度很省。"
+                          "講到一半的字幕先用電腦翻譯，整句講完再換成 Gemini 的版本；額度用完或沒網路時自動改回電腦翻譯。"))
+        gem_box.setVisible(cfg["gemini_tr"])
+        gem.toggled.connect(lambda x: (cfg.set("gemini_tr", x), gem_box.setVisible(x)))
+        gl.addWidget(gem)
+        gl.addWidget(gem_box)
+        gl.addWidget(hint("想更準的小技巧：① 知道影片是什麼語言就直接選，不要用自動偵測；"
+                          "② 影片有 CC 字幕時改用「讀畫面字幕」；③ 打開 Gemini 輔助翻譯。"))
         self.lang_note()
         v.addWidget(g)
 
