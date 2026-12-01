@@ -218,9 +218,13 @@ class Panel(QWidget):
             QWidget{font-family:'Microsoft JhengHei UI';font-size:14px}
             QGroupBox{font-weight:bold;color:#B07F00;border:1px solid #ddd;border-radius:10px;margin-top:14px;padding:12px 10px 8px}
             QGroupBox::title{subcontrol-origin:margin;left:10px;padding:0 4px}
-            QPushButton{padding:8px;border-radius:8px;background:#E9EDF2}
-            QPushButton#main{background:#E0A800;font-size:16px;font-weight:bold;padding:12px}
-            QLabel#hint{color:#666;font-size:12.5px}
+            QPushButton{padding:8px;border-radius:8px;background:#E9EDF2;color:#1A1A1A;border:1px solid #C5CCD6}
+            QPushButton:hover{background:#D7DEE8}
+            QPushButton:pressed{background:#C3CCD9}
+            QPushButton:disabled{background:#F2F4F7;color:#8A8F96}
+            QPushButton#main{background:#E0A800;color:#1A1A1A;font-size:16px;font-weight:bold;padding:12px;border:none}
+            QPushButton#main:hover{background:#F0B800}
+            QLabel#hint{color:#8A8F96;font-size:12.5px}
         """)
         outer = QVBoxLayout(self)
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
