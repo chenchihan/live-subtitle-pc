@@ -300,14 +300,24 @@ class Panel(QWidget):
         row2 = QHBoxLayout()
         self.app_pick = QComboBox()
         self.app_pick.setMinimumWidth(260)
+        # 可以直接打字搜尋（例如打 chrome、spotify），清單會篩出含這幾個字的程式
+        self.app_pick.setEditable(True)
+        self.app_pick.setInsertPolicy(QComboBox.NoInsert)
+        self.app_pick.lineEdit().setPlaceholderText("打字搜尋程式，例如 chrome")
+        comp = self.app_pick.completer()
+        comp.setFilterMode(Qt.MatchContains)
+        comp.setCompletionMode(comp.CompletionMode.PopupCompletion)
+        comp.setCaseSensitivity(Qt.CaseInsensitive)
         row2.addWidget(self.app_pick)
         row2.addWidget(QPushButton("重新整理", clicked=self.fill_apps))
         al.addLayout(row2)
         al.addWidget(hint("選「整台電腦」就是全部聲音都翻。選某個程式就只翻它的聲音（例如只翻 Chrome，不翻 Spotify 的音樂）。"
                           "清單是目前有開著聲音的程式，找不到就先讓它播放再按「重新整理」。"
                           "需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改回整台電腦。"))
-        self.app_pick.currentIndexChanged.connect(
+        self.app_pick.activated.connect(
             lambda i: i >= 0 and self.set_restart("only_proc", self.app_pick.itemData(i) or ""))
+        self.app_pick.completer().activated[str].connect(self._app_from_text)
+        self.app_pick.lineEdit().returnPressed.connect(lambda: self._app_from_text(self.app_pick.currentText()))
         self.fill_apps()
         gl.addWidget(self.app_box)
         self.app_box.setVisible(cfg["source"] == "audio")
@@ -457,6 +467,18 @@ class Panel(QWidget):
         if self.c.alive:
             self.c.stop()
             QTimer.singleShot(300, self.c.start)
+
+    def _app_from_text(self, text):
+        text = text.strip()
+        i = self.app_pick.findText(text)
+        if i < 0:  # 部分符合：選第一個含這幾個字的
+            i = next((k for k in range(self.app_pick.count()) if text.lower() in self.app_pick.itemText(k).lower()), -1)
+        if i >= 0:
+            self.app_pick.setCurrentIndex(i)
+            self.set_restart("only_proc", self.app_pick.itemData(i) or "")
+        elif text.lower().endswith(".exe"):  # 清單裡還沒有（程式還沒出聲）：直接用打的程式名稱
+            self.set_restart("only_proc", text)
+            self.fill_apps()
 
     def fill_apps(self):
         from .proccap import audio_apps
