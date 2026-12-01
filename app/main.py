@@ -5,6 +5,10 @@ import sys
 import threading
 import webbrowser
 
+# pycaw（列出有聲音的程式）用的 comtypes 預設要求多執行緒 COM，但 Qt 主執行緒已經是單執行緒 COM，
+# 會出現「Cannot change thread mode」→ 先指定 comtypes 用單執行緒模式
+sys.coinit_flags = 2  # COINIT_APARTMENTTHREADED
+
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGroupBox,
