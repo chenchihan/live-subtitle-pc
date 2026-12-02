@@ -48,6 +48,8 @@ class Controller:
         self.trans = None
         self.cap = None
         self.asr = None
+        self._gen = 0                  # 每次啟動／停止 +1，舊的背景啟動執行緒看到不同就自行收掉
+        self._lock = threading.Lock()
         self.tq = queue.Queue()
         from .gemini import GeminiTranslator
         self.gem = GeminiTranslator(self.cfg, lambda m: self.b.notice.emit(m))
@@ -85,6 +87,25 @@ class Controller:
         self.paused = False
         self.log.begin(self.cfg["record"])
 
+        with self._lock:
+            self._gen += 1
+            gen = self._gen
+
+        def current():
+            return gen == self._gen
+
+        def adopt(attr, obj):
+            """只有在這次啟動還有效時才把物件交給 Controller；否則立刻停掉，避免在背景偷偷繼續錄音"""
+            with self._lock:
+                if current():
+                    setattr(self, attr, obj)
+                    return True
+            try:
+                obj.stop()
+            except Exception:
+                pass
+            return False
+
         def boot():
             try:
                 if self.trans is None and not (self.cfg["lang"] == "nan" and self.cfg["source"] != "screen"):
@@ -92,21 +113,27 @@ class Controller:
                     t = Translator()
                     t.load()
                     self.trans = t
+                if not current():
+                    return
                 if self.cfg["source"] == "screen":
                     from .screen import ScreenReader
-                    self.screen = ScreenReader(self.cfg, lambda t: self._on_final(t, "", 0.0),
-                                               self.b.notice.emit, lambda: self._own)
-                    self.screen.start()
+                    scr = ScreenReader(self.cfg, lambda t: self._on_final(t, "", 0.0),
+                                       self.b.notice.emit, lambda: self._own)
+                    if adopt("screen", scr):
+                        scr.start()
                 else:
                     from .asr import Recognizer
-                    self.asr = Recognizer(self.cfg, self._on_live, self._on_final, self.b.notice.emit)
-                    self.asr.start()
+                    asr = Recognizer(self.cfg, self._on_live, self._on_final, self.b.notice.emit)
+                    if not adopt("asr", asr):
+                        return
+                    asr.start()
                     if self.cfg.get("only_proc"):
                         from .proccap import ProcessCapture
-                        self.cap = ProcessCapture(self.cfg["only_proc"], self.asr.feed, self.b.notice.emit)
+                        cap = ProcessCapture(self.cfg["only_proc"], asr.feed, self.b.notice.emit)
                     else:
-                        self.cap = LoopbackCapture(self.asr.feed, self.b.notice.emit)
-                    self.cap.start()
+                        cap = LoopbackCapture(asr.feed, self.b.notice.emit)
+                    if adopt("cap", cap):
+                        cap.start()
             except Exception as e:
                 self.b.notice.emit(f"啟動失敗：{e}")
             self.b.state.emit()
@@ -134,10 +161,16 @@ class Controller:
         self.b.state.emit()
 
     def stop(self):
-        for x in (self.cap, self.asr, self.screen):
+        with self._lock:
+            self._gen += 1
+            objs = (self.cap, self.asr, self.screen)
+            self.cap = self.asr = self.screen = None
+        for x in objs:
             if x:
-                x.stop()
-        self.cap = self.asr = self.screen = None
+                try:
+                    x.stop()
+                except Exception:
+                    pass
         self.running = self.alive = self.paused = False
         self.log.end()
         self.sub.hide()
