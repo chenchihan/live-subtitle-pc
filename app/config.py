@@ -63,6 +63,7 @@ DEFAULTS = {
     "gemini_tr": False,      # Gemini 輔助翻譯（只送辨識好的文字）
     "gemini_key": "",
     "gemini_model": "gemini-3.5-flash-lite",
+    "eco": True,             # 遊戲模式：少用 CPU 執行緒＋降低程式優先順序，讓遊戲優先
 }
 
 _FILE = DATA_DIR / "config.json"
@@ -109,6 +110,24 @@ LANG_LABEL = {**LANGS, "auto": "自動偵測", "multi": "自動偵測（全語�
 
 # SenseVoice 支援的語言；其他語言改用 Whisper 多語言模型
 SENSE_LANGS = {"auto", "en", "ja", "ko", "zh", "yue"}
+
+
+def threads(cfg, normal: int) -> int:
+    """遊戲模式下每個模型最多用 2 條執行緒"""
+    return min(normal, 2) if cfg.get("eco", True) else normal
+
+
+def apply_priority(cfg):
+    """遊戲模式：把本程式（含錄音小程式）優先順序調成「低於標準」，CPU 忙的時候 Windows 會先讓遊戲用"""
+    try:
+        import psutil
+        low = getattr(psutil, "BELOW_NORMAL_PRIORITY_CLASS", None)
+        normal = getattr(psutil, "NORMAL_PRIORITY_CLASS", None)
+        if low is None:
+            return
+        psutil.Process().nice(low if cfg.get("eco", True) else normal)
+    except Exception:
+        pass
 
 
 def need_whisper(lang: str) -> bool:
