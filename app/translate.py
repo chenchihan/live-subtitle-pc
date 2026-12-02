@@ -77,13 +77,13 @@ class Translator:
         self._sp = None
         self._lock = threading.Lock()
 
-    def load(self):
+    def load(self, threads: int = 4):
         import ctranslate2
         import sentencepiece as spm
         d = models.group_dir("mt")
         self._sp = spm.SentencePieceProcessor(model_file=str(d / "sentencepiece.bpe.model"))
         self._tr = ctranslate2.Translator(str(d), device="cpu", compute_type="int8",
-                                          inter_threads=1, intra_threads=4)
+                                          inter_threads=1, intra_threads=threads)
         s2t.warm_up()
 
     def translate(self, text: str, lang: str) -> str:
