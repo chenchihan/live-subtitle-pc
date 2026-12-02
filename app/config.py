@@ -1,5 +1,49 @@
+import base64
 import json
+import sys
 from .paths import DATA_DIR
+
+_SECRET_KEYS = ("gemini_key",)
+_PREFIX = "dpapi:"
+
+
+def _dpapi(data: bytes, protect: bool) -> bytes:
+    """用 Windows DPAPI 加密／解密（綁定目前的 Windows 帳號，別人拿到設定檔也看不到 API key）"""
+    import ctypes
+    from ctypes import wintypes
+
+    class BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(data, len(data))
+    src = BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    dst = BLOB()
+    crypt = ctypes.windll.crypt32
+    fn = crypt.CryptProtectData if protect else crypt.CryptUnprotectData
+    if not fn(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(dst)):  # 0x1 = UI_FORBIDDEN
+        raise OSError("DPAPI 失敗")
+    try:
+        return ctypes.string_at(dst.pbData, dst.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(dst.pbData)
+
+
+def _enc(v: str) -> str:
+    if not v or sys.platform != "win32":
+        return v
+    try:
+        return _PREFIX + base64.b64encode(_dpapi(v.encode("utf-8"), True)).decode()
+    except Exception:
+        return v
+
+
+def _dec(v: str) -> str:
+    if not isinstance(v, str) or not v.startswith(_PREFIX):
+        return v  # 舊版的明文 key：照用，下次存檔時自動改成加密
+    try:
+        return _dpapi(base64.b64decode(v[len(_PREFIX):]), False).decode("utf-8")
+    except Exception:
+        return ""
 
 DEFAULTS = {
     "lang": "auto",          # 見 LANGS
@@ -28,7 +72,11 @@ class Config(dict):
     def __init__(self):
         super().__init__(DEFAULTS)
         try:
-            self.update(json.loads(_FILE.read_text(encoding="utf-8")))
+            data = json.loads(_FILE.read_text(encoding="utf-8"))
+            for k in _SECRET_KEYS:
+                if k in data:
+                    data[k] = _dec(data[k])
+            self.update(data)
         except Exception:
             pass
 
@@ -38,7 +86,10 @@ class Config(dict):
 
     def save(self):
         try:
-            _FILE.write_text(json.dumps(self, ensure_ascii=False, indent=1), encoding="utf-8")
+            data = dict(self)
+            for k in _SECRET_KEYS:
+                data[k] = _enc(data.get(k, ""))
+            _FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         except Exception:
             pass
 
