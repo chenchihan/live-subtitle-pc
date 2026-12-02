@@ -1,5 +1,8 @@
 """模型下載（續傳＋鏡像站）：SenseVoice 辨識（約 230MB）、NLLB 翻譯（約 630MB）、選用 Whisper 多語言辨識（約 375MB）、
 選用台語辨識 Breeze-ASR-26（約 1.6GB，放在本專案 GitHub Releases）。"""
+import hashlib
+import re
+import shutil
 import threading
 import urllib.error
 import urllib.request
@@ -7,7 +10,8 @@ from pathlib import Path
 
 from .paths import MODEL_DIR
 
-HOSTS = ["https://huggingface.co", "https://hf-mirror.com"]
+# 只從官方 Hugging Face 下載（移除第三方鏡像站 hf-mirror.com，避免拿到被竄改的檔案）
+HOSTS = ["https://huggingface.co"]
 
 GROUPS = {
     "asr": ("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
@@ -71,6 +75,7 @@ class Downloader:
         self.total = 0
         self.error = ""
         self.current = ""
+        self._metas = {}
 
     def groups(self):
         return needed(self.cfg["lang"], self.cfg["source"])
@@ -96,6 +101,7 @@ class Downloader:
 
         def run():
             try:
+                self._check_disk(groups)
                 self.total = self._sizes(groups)
                 for g in groups:
                     repo, files = GROUPS[g]
@@ -116,10 +122,34 @@ class Downloader:
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _head(self, url):
+    def _meta(self, url):
+        """取得檔案的 (大小, sha256)。Hugging Face 的大檔會在轉址回應裡附上 X-Linked-Size / X-Linked-Etag（sha256）；
+        拿不到 sha256 時回傳空字串，只檢查大小。"""
+        if url in self._metas:
+            return self._metas[url]
         req = urllib.request.Request(url, method="HEAD")
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return int(r.headers.get("Content-Length") or 0)
+        size, sha = 0, ""
+        try:
+            r = _NOREDIR.open(req, timeout=20)
+            size = int(r.headers.get("Content-Length") or 0)
+            r.close()
+        except urllib.error.HTTPError as e:
+            if e.code not in (301, 302, 303, 307, 308):
+                raise
+            h = e.headers
+            et = (h.get("X-Linked-Etag") or "").replace("W/", "").strip('"').lower()
+            if re.fullmatch(r"[0-9a-f]{64}", et):
+                sha = et
+            if h.get("X-Linked-Size"):
+                size = int(h["X-Linked-Size"])
+            else:  # 一般轉址（例如 GitHub Releases）：跟著轉址再問一次大小；問不到就只靠下載時的長度檢查
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=20) as r2:
+                        size = int(r2.headers.get("Content-Length") or 0)
+                except Exception:
+                    size = 0
+        self._metas[url] = (size, sha)
+        return size, sha
 
     def _sizes(self, groups):
         total = 0
@@ -128,40 +158,90 @@ class Downloader:
             if ready(g):
                 continue
             for f in files:
-                dest = group_dir(g) / f
-                if dest.exists():
-                    total += dest.stat().st_size
-                    continue
                 for u in urls(repo, f):
                     try:
-                        total += self._head(u)
+                        total += self._meta(u)[0]
                         break
                     except Exception:
                         pass
         return total
 
+    def _check_disk(self, groups):
+        """下載前先確認硬碟空間夠（多留 300MB）"""
+        need = 0
+        for g in groups:
+            if ready(g):
+                continue
+            repo, files = GROUPS[g]
+            for f in files:
+                dest = group_dir(g) / f
+                part = dest.with_name(dest.name + ".part")
+                have = dest.stat().st_size if dest.exists() else part.stat().st_size if part.exists() else 0
+                try:
+                    need += max(0, self._meta(urls(repo, f)[0])[0] - have)
+                except Exception:
+                    pass
+        free = shutil.disk_usage(MODEL_DIR).free
+        if need and free < need + 300 * 1_048_576:
+            raise Exception(f"硬碟空間不足：還需要約 {need // 1_048_576} MB，"
+                            f"目前剩 {free // 1_048_576} MB")
+
+    @staticmethod
+    def _verify(path: Path, size: int, sha: str):
+        """檢查大小與 sha256，不符就刪掉並丟出錯誤"""
+        if size and path.stat().st_size != size:
+            got = path.stat().st_size
+            path.unlink(missing_ok=True)
+            raise Exception(f"{path.name} 下載不完整（{got}/{size} bytes），請再按一次下載")
+        if sha:
+            h = hashlib.sha256()
+            with open(path, "rb") as fp:
+                for b in iter(lambda: fp.read(4 * 1_048_576), b""):
+                    h.update(b)
+            if h.hexdigest() != sha:
+                path.unlink(missing_ok=True)
+                raise Exception(f"{path.name} 檔案檢查碼不符（可能損壞或被竄改），已刪除，請再按一次下載")
+
     def _fetch(self, repo, f, dest: Path):
-        if dest.exists():
-            self.done += dest.stat().st_size
-            return
         last = None
         for u in urls(repo, f):
             try:
-                self._fetch_one(u, dest)
+                size, sha = self._meta(u)
+            except Exception:
+                size, sha = 0, ""  # 查不到檔案資訊：照舊下載，下載時仍會比對伺服器回報的長度
+            if dest.exists():
+                # 舊版留下的檔案也檢查一次：大小不對就刪掉重抓
+                if size and dest.stat().st_size != size:
+                    dest.unlink()
+                else:
+                    self.done += dest.stat().st_size
+                    return
+            try:
+                self._fetch_one(u, dest, size, sha)
                 return
             except Exception as e:
                 last = e
         raise last or Exception("無法連線")
 
-    def _fetch_one(self, url, dest: Path):
+    def _fetch_one(self, url, dest: Path, size: int, sha: str):
         part = dest.with_name(dest.name + ".part")
         have = part.stat().st_size if part.exists() else 0
-        req = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+        if size and have > size:  # 比應有的還大：一定壞了，重抓
+            part.unlink()
+            have = 0
         base = self.done
+        if size and have == size:  # 上次其實已下載完
+            self._verify(part, size, sha)
+            part.replace(dest)
+            self.done = base + size
+            return
+        req = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
         try:
             r = urllib.request.urlopen(req, timeout=30)
         except urllib.error.HTTPError as e:
-            if e.code == 416 and part.exists():  # 已下載完整
+            if e.code == 416 and part.exists():
+                # 伺服器說範圍不對：不再直接當成完成，交給大小／檢查碼判斷
+                self._verify(part, size, sha)
                 part.replace(dest)
                 self.done = base + dest.stat().st_size
                 return
@@ -169,6 +249,9 @@ class Downloader:
         with r:
             if r.status == 200:
                 have = 0
+            if not size:
+                cl = int(r.headers.get("Content-Length") or 0)
+                size = have + cl if cl else 0
             mode = "ab" if have else "wb"
             with open(part, mode) as out:
                 got = have
@@ -179,5 +262,14 @@ class Downloader:
                     out.write(b)
                     got += len(b)
                     self.done = base + got
+        self._verify(part, size, sha)
         part.replace(dest)
         self.done = base + dest.stat().st_size
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NOREDIR = urllib.request.build_opener(_NoRedirectHandler)
