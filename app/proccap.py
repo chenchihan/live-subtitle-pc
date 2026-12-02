@@ -89,6 +89,12 @@ class ProcessCapture:
                                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             except Exception as e:
                 return self._use_all(f"無法啟動單一程式錄音（{e}）")
+            if not self.running:  # 剛啟動就被要求停止：別留下背景錄音程式
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
+                return
             while self.running:
                 data = self.proc.stdout.read(3200)  # 0.1 秒
                 if not data:
