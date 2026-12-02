@@ -8,6 +8,7 @@ import time
 
 import numpy as np
 
+from .config import threads as _thr
 from . import models
 from .config import need_whisper
 from .paths import asset
@@ -54,7 +55,8 @@ class Recognizer:
         if taigi:
             self.on_notice("載入台語模型中（約 1.6GB，要等一下）…")
             from .taigi import Taigi
-            tg = Taigi(str(models.group_dir("taigi")))
+            tg = Taigi(str(models.group_dir("taigi")),
+                       threads=4 if self.cfg.get("eco", True) else 0)  # 遊戲模式最多 4 條（原本幾乎吃滿整顆 CPU）
             rec = None
         elif whisper:
             self.on_notice("載入多語言模型中…")
@@ -62,18 +64,18 @@ class Recognizer:
             enc, dec = str(w / "small-encoder.int8.onnx"), str(w / "small-decoder.int8.onnx")
             rec = sherpa_onnx.OfflineRecognizer.from_whisper(
                 encoder=enc, decoder=dec, tokens=str(w / "small-tokens.txt"),
-                language="" if lang == "multi" else lang, task="transcribe", num_threads=4,
+                language="" if lang == "multi" else lang, task="transcribe", num_threads=_thr(self.cfg, 4),
             )
             if lang == "multi":  # 全語言自動偵測：每句先判斷語言，翻譯時才知道從哪種語言翻
                 slid = sherpa_onnx.SpokenLanguageIdentification(sherpa_onnx.SpokenLanguageIdentificationConfig(
                     whisper=sherpa_onnx.SpokenLanguageIdentificationWhisperConfig(encoder=enc, decoder=dec),
-                    num_threads=2))
+                    num_threads=1 if self.cfg.get("eco", True) else 2))
         else:
             self.on_notice("載入辨識模型中…")
             d = models.group_dir("asr")
             rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(
                 model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),
-                num_threads=4, use_itn=True, language="" if lang == "auto" else lang,
+                num_threads=_thr(self.cfg, 4), use_itn=True, language="" if lang == "auto" else lang,
             )
         vc = sherpa_onnx.VadModelConfig()
         vc.silero_vad.model = asset("silero_vad.onnx")
