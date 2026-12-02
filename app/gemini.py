@@ -1,6 +1,7 @@
 """Gemini 輔助翻譯：辨識照樣在電腦上做，只把辨識好的「一句文字」送 Gemini 翻成台灣繁中。
 失敗（額度用完、沒網路、Key 錯）就回 None，由呼叫端改用電腦上的 NLLB 翻譯。"""
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -27,6 +28,8 @@ class GeminiTranslator:
             return None
         key = self.cfg["gemini_key"].strip()
         model = (self.cfg.get("gemini_model") or DEFAULT_MODEL).strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", model):  # 模型名稱只允許安全字元
+            model = DEFAULT_MODEL
         src = "外語" if lang in ("auto", "multi") else LANG_LABEL.get(lang, "外語")
         ctx = "\n".join(f"{a} → {b}" for a, b in self.history)
         prompt = (f"你是影片即時字幕翻譯。把下面這句{src}字幕翻成「台灣繁體中文」：口語自然、用台灣慣用詞、"
