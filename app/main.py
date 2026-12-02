@@ -18,6 +18,7 @@ from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .overlay import FONTS, SubtitleWindow
 from .paths import APP_NAME, EXPORT_DIR, VERSION, asset
 from .translate import Translator, lang_of
+from .config import threads as cfg_threads, apply_priority
 
 SUPPORT_URL = "https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=subtitlepc"
 ISSUE_URL = "https://github.com/steve19860004/live-subtitle-pc/issues/new/choose"
@@ -35,6 +36,7 @@ class Bridge(QObject):
 class Controller:
     def __init__(self, app):
         self.cfg = Config()
+        apply_priority(self.cfg)
         self.app = app
         self.b = Bridge()
         self.sub = SubtitleWindow(self.cfg)
@@ -111,7 +113,7 @@ class Controller:
                 if self.trans is None and not (self.cfg["lang"] == "nan" and self.cfg["source"] != "screen"):
                     self.b.notice.emit("載入翻譯模型中…")
                     t = Translator()
-                    t.load()
+                    t.load(threads=cfg_threads(self.cfg, 4))
                     self.trans = t
                 if not current():
                     return
@@ -206,17 +208,19 @@ class Controller:
                     if not lv or lv[0] != self.live_seq or not self.tq.empty():
                         continue  # 已經有更新的句子，丟掉舊的即時字幕
                     _, text, tag = lv
+                    tr = self.trans  # 先取一份，避免切換遊戲模式時中途被清掉
                     lang = lang_of(tag, text, self.cfg["lang"])
-                    zh = s2t.convert(text) if lang == "zh" else self.trans.translate(text, lang) if self.trans else ""
+                    zh = s2t.convert(text) if lang == "zh" else tr.translate(text, lang) if tr else ""
                     if lv[0] == self.live_seq:
                         self.b.live.emit("" if lang == "zh" else text, zh)
                 else:
                     _, text, tag, dur = job
+                    tr = self.trans
                     lang = lang_of(tag, text, self.cfg["lang"])
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
                     zh = self.gem.translate(text, lang) if lang != "zh" else None
                     if zh is None:
-                        zh = s2t.convert(text) if lang == "zh" else self.trans.translate(text, lang) if self.trans else ""
+                        zh = s2t.convert(text) if lang == "zh" else tr.translate(text, lang) if tr else ""
                     orig = "" if lang == "zh" else text
                     self.b.final.emit(orig, zh, True)
                     self.log.add(orig, zh, dur)
@@ -406,6 +410,9 @@ class Panel(QWidget):
         mode.setCurrentIndex([k for k, _ in modes].index(cfg["live_mode"]))
         mode.currentIndexChanged.connect(lambda i: cfg.set("live_mode", modes[i][0]))
         gl.addWidget(mode)
+        eco = QCheckBox("遊戲模式（省 CPU、讓遊戲優先，字幕會稍慢）", checked=cfg.get("eco", True))
+        eco.toggled.connect(self.set_eco)
+        gl.addWidget(eco)
         gl.addWidget(QLabel("字型"))
         font = QComboBox()
         for name, _, _ in FONTS:
@@ -494,6 +501,14 @@ class Panel(QWidget):
         row.addWidget(lab)
         row.addWidget(s, 1)
         return row
+
+    def set_eco(self, on):
+        self.c.cfg.set("eco", on)
+        apply_priority(self.c.cfg)
+        self.c.trans = None  # 翻譯模型要用新的執行緒數重新載入
+        if self.c.alive:
+            self.c.stop()
+            QTimer.singleShot(300, self.c.start)
 
     def set_restart(self, k, v):
         self.c.cfg.set(k, v)
