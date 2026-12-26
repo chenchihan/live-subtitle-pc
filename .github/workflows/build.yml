@@ -103,7 +103,15 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}", PYTHONUTF8: "1" }
         run: |
           mkdir base && gh release download v1.6.0-build23 -p LiveSubtitlePC.zip -D base
-          python tests/make_update.py base/LiveSubtitlePC.zip dist/LiveSubtitle LiveSubtitlePC-update.zip
+          python tests/make_update.py base/LiveSubtitlePC.zip dist/LiveSubtitle update.zip
+      - name: 更新程式（單一 exe）
+        shell: cmd
+        run: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /optimize /win32icon:assets\icon.ico /resource:update.zip,update.zip /r:System.IO.Compression.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:LiveSubtitle-Update.exe native\updater.cs
+      - name: 測試更新程式（build 23 → 新版，程式開著、失敗還原、舊版擋下）
+        shell: bash
+        timeout-minutes: 8
+        env: { PYTHONUTF8: "1" }
+        run: python tests/update_test.py
       - name: Version
         id: v
         shell: bash
@@ -115,9 +123,9 @@ jobs:
           make_latest: true
           files: |
             LiveSubtitlePC.zip
-            LiveSubtitlePC-update.zip
+            LiveSubtitle-Update.exe
           body: |
-            已經有 build 23 以上：只要下載 LiveSubtitlePC-update.zip，先結束程式，把裡面的檔案全部複製到 LiveSubtitle.exe 所在的資料夾，選「取代」。
+            已經有 build 23 以上：只要下載 LiveSubtitle-Update.exe，執行就會自動更新。
             第一次安裝：
             Windows 10／11 64 位元。下載 LiveSubtitlePC.zip → 解壓縮 → 執行 LiveSubtitle.exe。
             第一次使用請在程式內按「下載模型」（約 860MB）。中英日韓粵以外的語言另需多語言模型（約 375MB，選到該語言時再下載）。

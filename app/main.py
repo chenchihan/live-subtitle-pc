@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider, QStyle, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import glossary, hotkey, kspace, models, names, phrases, s2t, tabcap, transcript, webwin
+from . import glossary, hotkey, kspace, models, names, numfix, phrases, s2t, tabcap, transcript, webwin
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .proccap import BROWSERS
@@ -341,14 +341,15 @@ class Controller:
                     tr = self.trans  # 先取一份，避免切換遊戲模式時中途被清掉
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
+                    text = numfix.fix(text, lang)
                     if lang == "ko" and self.source() == "audio":
                         text = kspace.fix(text, terms)
                     terms = names.with_names(text, lang, terms)
-                    one = names.single(text, lang, terms) if lang != "zh" else None
+                    one = numfix.whole(text, lang) or names.single(text, lang, terms) if lang != "zh" else None
                     if one is None and lang == "ko":
                         one = phrases.whole(text)  # 常用句：直接用內建的正確翻譯
                     if lang == "zh":
-                        zh = s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text))
+                        zh = glossary.zh_names(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), terms)
                     elif one:
                         zh = one
                     elif self.llm.ok:
@@ -368,10 +369,11 @@ class Controller:
                     tr = self.trans
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
+                    text = numfix.fix(text, lang)
                     if lang == "ko" and self.source() == "audio":
                         text = kspace.fix(text, terms)
                     terms = names.with_names(text, lang, terms)
-                    one = names.single(text, lang, terms) if lang != "zh" else None
+                    one = numfix.whole(text, lang) or names.single(text, lang, terms) if lang != "zh" else None
                     if one is None and lang == "ko":
                         one = phrases.whole(text)  # 常用句：直接用內建的正確翻譯
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
@@ -385,7 +387,11 @@ class Controller:
                         behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 2  # 塞車時先用快的
                         zh = (None if behind else self.llm.translate(text, lang, terms, partial)) or self._nllb(tr, text, lang, terms)
                     if lang == "zh":
-                        zh = s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text))
+                        zh = glossary.zh_names(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), terms)
+                    elif zh and self.source() == "audio":
+                        miss = numfix.lost(text, zh)  # 數字被翻掉了：補在後面，不要漏掉方位
+                        if miss:
+                            zh += "（" + "、".join(miss) + "）"
                     orig = "" if lang == "zh" else text
                     # 前半句已經即時顯示過，長句才只播最後一段；沒顯示過就整句播完
                     if zh:
@@ -1035,6 +1041,11 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    if getattr(sys, "frozen", False):  # 記下安裝位置，更新程式才找得到
+        try:
+            (DATA_DIR / "install.txt").write_text(str(Path(sys.executable).parent), encoding="utf-8")
+        except OSError:
+            pass
     c = Controller(app)
     p = Panel(c)
     p.show()

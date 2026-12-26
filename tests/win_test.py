@@ -104,6 +104,11 @@ for t in ["민수님 지금 어디세요?", "민수야 빨리 텔 타고 와.", 
     assert out and "⁇" not in out, t
     total += len(k)
     kept += sum(n in out for _, n in k)
+for lg, t in [("ko", "보스 일곱 시에 떠요, 준비하세요."), ("ko", "세븐 시 쪽에 적 많아요."), ("ko", "적이 3시에서 오고 있어요."), ("en", "Everybody go to 7 o'clock and wait."),
+              ("en", "Enemies are coming from 3 o'clock."), ("en", "Boss is at7."), ("ko", "3번 채널로 와 주세요.")]:
+    x = m.numfix.fix(t, lg)
+    o = c._nllb(c.trans, x, lg, names.with_names(x, lg, T))
+    print("翻譯 數字", t, "→", x, "→", o, "漏", m.numfix.lost(x, o), flush=True)
 print(f"人名保留 {kept}/{total}", flush=True)
 assert kept * 2 >= total
 off()

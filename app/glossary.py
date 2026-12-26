@@ -59,6 +59,12 @@ goodi=古迪
 부길마=副會長
 엠탐=回魔
 리셋=重置
+# 中文同音字（中文句子也會套用）
+陳曦=晨曦
+陳熙=晨曦
+晨熙=晨曦
+晨希=晨曦
+辰曦=晨曦
 # 公會與戰爭
 길드=公會
 길드장=會長
@@ -180,7 +186,7 @@ goodi=古迪
 오닉스=瑪瑙
 뿔피리=號角"""
 _HANGUL = re.compile(r"[\uac00-\ud7a3]")
-GAME_VER = 3  # 改了上面的清單就 +1，舊使用者會自動補上新詞
+GAME_VER = 4  # 改了上面的清單就 +1，舊使用者會自動補上新詞
 
 # 最容易聽錯又最重要的幾個詞，固定提示給語音辨識
 KEY_KO = ["보스", "길드", "레이드", "공성전", "힐러", "탱커"]
@@ -231,6 +237,14 @@ def scan(terms, text: str):
             continue
         i += 1
     return out
+
+
+def zh_names(zh: str, terms) -> str:
+    """中文句子不翻譯，但聽錯的中文名字可以用詞庫改（陳曦=晨曦）"""
+    for a, b in terms:
+        if len(a) >= 2 and all("\u4e00" <= c <= "\u9fff" for c in a):
+            zh = zh.replace(a, b)
+    return zh
 
 
 def hits(terms, text: str):
