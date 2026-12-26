@@ -107,6 +107,9 @@ for t in ["민수님 지금 어디세요?", "민수야 빨리 텔 타고 와.", 
 print(f"人名保留 {kept}/{total}", flush=True)
 assert kept * 2 >= total
 off()
+get(lang="ko")
+run("選韓文（Discord 建議）", 180, lambda: True)
+off()
 # 專用視窗：真的開瀏覽器，確認是獨立程式、關掉後字幕會停
 from app import proccap, webwin  # noqa: E402
 import psutil  # noqa: E402

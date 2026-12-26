@@ -26,6 +26,11 @@ _KO_WORDS = dict(p.split("=") for p in """네=嗯 넵=好 넹=好 예=是 응=�
 _KO_END = re.compile(r"(?:요|자|해|다|지|네|까|라|게|면|고|서|죠|니|야|아|어|워|봐|줘|와|마|래|데|님|씨|들|만|도|은|는|을|를|이|가|에|로)$")
 
 
+_COMMON = set("""okay yes yeah boss raid guild healer healing tank tanker buff heal tele teleport party let let's go come here there now
+wait stop please thank thanks sorry hello hey good nice the and you your what where when why how this that all one two three run
+kill dead die back left right attack move time start ready item drop kingdom server channel voice mic discord""".split())
+
+
 def keep_terms(text: str, lang: str):
     """這句裡要照原文顯示的名字 → [(原文, 原文)]，用法和自訂詞庫一樣"""
     out = []
@@ -35,7 +40,8 @@ def keep_terms(text: str, lang: str):
             if m[1] not in _NOT_KO and m[1] not in _KO_WORDS:
                 pairs.append((m[1] + text[m.end():m.end() + 1], m[1]))
         pairs += kspace.called(text)
-        out += [n for n in _LATIN.findall(text) if len(n) >= 2]
+        # 韓文句裡的英文：像名字或 ID 才保留，一般單字（boss、raid、okay）照常翻成中文
+        out += [n for n in _LATIN.findall(text) if len(n) >= 3 and n[0].isupper() and n.lower() not in _COMMON]
     elif lang == "ja":
         out += [n for n in _JA.findall(text) if n not in _NOT_JA]
     elif lang == "en":

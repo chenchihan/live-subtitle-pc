@@ -17,6 +17,7 @@ from . import glossary, models
 from .config import need_whisper
 from .paths import asset
 
+KANA = re.compile(r"[\u3041-\u30ff]")
 TAG = re.compile(r"<\|[^|]*\|>")
 # Whisper 在音樂、安靜片段常見的幻覺句
 HALLU = ("thank you for watching", "thanks for watching", "please subscribe", "ご視聴ありがとうございました",
@@ -174,6 +175,8 @@ class Recognizer:
             return TAG.sub("", s.result.text).strip(), tag
 
         def useful(t):
+            if lang == "ko" and KANA.search(t):
+                return False  # 選韓文卻出現日文假名：是雜音或聽錯，不要拿去翻
             return t and any(c.isalnum() for c in t) and not ((whisper or taigi) and any(h in t.lower() for h in HALLU))
 
         threading.Thread(target=self._finals, args=(decode, useful, taigi), daemon=True, name="asr-final").start()
