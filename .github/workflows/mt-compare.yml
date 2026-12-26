@@ -11,7 +11,7 @@ jobs:
         with: { python-version: "3.11" }
       - env: { GH_TOKEN: "${{ github.token }}", LOCALAPPDATA: /home/runner }
         run: |
-          pip install -q "numpy<2.3"
+          pip install -q "numpy<2.3" ctranslate2 sentencepiece
           mkdir -p /tmp/l && cd /tmp/l
           gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
           cd $GITHUB_WORKSPACE && lscpu | grep "Model name" && python tests/mt_compare.py

@@ -356,7 +356,7 @@ class Controller:
                         zh = one
                     elif self.llm.ok:
                         # 高品質翻譯開著時，講到一半的字幕：遊戲模式不翻（省 CPU），否則也用它翻
-                        if self.cfg["eco"]:
+                        if self.cfg["eco"] and not self.llm.gpu:
                             continue
                         zh = self.llm.translate(text, lang, terms)
                     else:
@@ -379,11 +379,14 @@ class Controller:
                         one = phrases.whole(text)  # 常用句：直接用內建的正確翻譯
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
                     from .llm import clean
-                    zh = one or (self.gem.translate(text, lang) if lang != "zh" else None)
+                    zh = one or (self.gem.translate(text, lang, 2.5 if self.llm.ok else 6) if lang != "zh" else None)
                     zh = clean(zh, [b for _, b in terms]) if zh else None
                     if zh is None and lang != "zh":
-                        behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 4  # 塞車時先用快的
-                        zh = (None if behind else self.llm.translate(text, lang, terms)) or self._nllb(tr, text, lang, terms)
+                        def partial(t, o=text):  # 邊翻邊顯示，不用等整句
+                            self.b.live.emit(o, t)
+                            self._live_shown = True
+                        behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 2  # 塞車時先用快的
+                        zh = (None if behind else self.llm.translate(text, lang, terms, partial)) or self._nllb(tr, text, lang, terms)
                     if lang == "zh":
                         zh = s2t.convert(text)
                     orig = "" if lang == "zh" else text
@@ -576,7 +579,10 @@ class Panel(QWidget):
         mt = QCheckBox("改用 Hy-MT2 翻譯（較準，需下載 1.1GB）", checked=cfg["hymt"])
         mt.toggled.connect(lambda x: (self.set_restart("hymt", x), self.refresh_model()))
         gl.addWidget(mt)
-        gl.addWidget(hint("Gemini 額度用完時由它接手，語意最接近 Gemini。會多用約 2GB 記憶體，每句約慢 1～2 秒。"))
+        gl.addWidget(hint("Gemini 額度用完時由它接手，語意最接近 Gemini。會多用約 2GB 記憶體。"))
+        gpu = QCheckBox("Hy-MT2 用顯示卡加速（遊戲變卡就關掉）", checked=cfg["hymt_gpu"])
+        gpu.toggled.connect(lambda x: self.set_restart("hymt_gpu", x))
+        gl.addWidget(gpu)
         spk = QCheckBox("不同人接著講話時自動拆句", checked=cfg["split_spk"])
         spk.toggled.connect(lambda x: self.set_restart("split_spk", x))
         gl.addWidget(spk)
@@ -883,7 +889,7 @@ class Panel(QWidget):
             if self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
                 out.append("韓文高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
         if c.running and c.cfg["hymt"] and c.cfg["lang"] not in ("zh", "yue", "nan"):
-            out.append("高品質翻譯：" + ("使用中" if c.llm.ok else "載入中" if models.ready("hymt") and not c.llm.failed else "還沒下載，先用一般翻譯" if not models.ready("hymt") else "無法使用"))
+            out.append("高品質翻譯：" + (f"使用中（{'顯示卡' if c.llm.gpu else 'CPU'}，約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if models.ready("hymt") and not c.llm.failed else "還沒下載，先用一般翻譯" if not models.ready("hymt") else "無法使用"))
         if c.running and c.gem.enabled():
             out.append("Gemini：" + c.gem.status())
         if c.last_notice:

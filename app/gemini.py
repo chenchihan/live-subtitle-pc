@@ -66,7 +66,8 @@ class GeminiTranslator:
             p += "前文：" + " / ".join(f"{a}→{b}" for a, b in self.history) + "\n"
         return p + "句子：" + text
 
-    def translate(self, text, lang):
+    def translate(self, text, lang, timeout=6):
+        """timeout：電腦上有好的備援時，不用等 Gemini 太久"""
         text = text.strip()
         if not self.enabled() or not text:
             return None
@@ -76,7 +77,7 @@ class GeminiTranslator:
         for m in self.models():
             if self.pause.get(m, 0) > time.time():
                 continue
-            zh = self._ask(m, self._prompt(text, lang))
+            zh = self._ask(m, self._prompt(text, lang), timeout)
             if zh:
                 zh = s2t.convert(zh)
                 self.last = m
@@ -94,7 +95,7 @@ class GeminiTranslator:
             rest = [x for x in self.models() if self.pause.get(x, 0) <= time.time()]
             self.on_notice(f"{m} {why}，" + (f"改用 {rest[0]}" if rest else "改用電腦翻譯"))
 
-    def _ask(self, m, prompt):
+    def _ask(self, m, prompt, timeout):
         conf = {"temperature": 0.2, "maxOutputTokens": 200}
         if m.startswith("gemma-4"):
             conf["thinkingConfig"] = {"thinkingLevel": "minimal"}  # 不要先思考，字幕才來得及
@@ -104,7 +105,7 @@ class GeminiTranslator:
             headers={"Content-Type": "application/json", "x-goog-api-key": self.cfg["gemini_key"].strip()})
         self.used += 1
         try:
-            with urllib.request.urlopen(req, timeout=6) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 parts = json.loads(r.read().decode("utf-8"))["candidates"][0]["content"]["parts"]
             out = "".join(p.get("text", "") for p in parts if not p.get("thought"))
             return " ".join(out.split()).strip("「」\" ") or None

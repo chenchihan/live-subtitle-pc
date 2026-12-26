@@ -161,7 +161,11 @@ for t in S:
     out = c.llm.translate(t, m.lang_of("<|zh|>" if "我" in t else "", t, "auto"), terms)
     print("翻譯", t, "→", out, flush=True)
     assert out and not HANGUL(out), t
-print(f"平均 {(time.time() - t0) / len(S):.2f} 秒", flush=True)
+print(f"平均 {(time.time() - t0) / len(S):.2f} 秒", "顯示卡" if c.llm.gpu else "CPU", f"{c.llm.speed:.2f}", flush=True)
+steps, t0 = [], time.time()
+out = c.llm.translate("거기 통제 중이라서 들어가면 죽어요, 조심하세요.", "ko", terms, lambda z: steps.append((round(time.time() - t0, 2), z)))
+print("翻譯 邊翻邊顯示", steps[:3], "…", len(steps), "→", out, f"{time.time() - t0:.2f}s", flush=True)
+assert len(steps) >= 2
 pid = c.llm.proc.pid
 off()
 import psutil  # noqa: E402
