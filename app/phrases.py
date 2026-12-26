@@ -1,6 +1,8 @@
 """韓文語音聊天最常見的整句，直接給正確的中文：離線模型常把這些翻錯（「수고하셨습니다」→「我知道」），也不用花 Gemini 額度。"""
 import re
 
+from . import phrases_ja
+
 _RAW = """
 렛츠기릿|고고|고고고|고고싱|고고씽=衝啊
 오케이|오케|오키|오키도키|오케이요|오키요|오케이 오케이|오케바리=OK
@@ -138,40 +140,63 @@ _RAW = """
 어쩔 수 없지|어쩔 수 없어요|어쩔 수 없다=沒辦法
 상관없어|상관없어요|상관없습니다=都可以
 """
-_norm = re.compile(r"[\s.,!?~…。，！？]+")
+_norm = re.compile(r"[\s.,!?~…。，、！？・ー〜]+")
+_ASK = "?？"
 
 
 def _key(s: str) -> str:
-    return _norm.sub("", s)
+    return re.sub(r"[っッ]$", "", _norm.sub("", s))
 
 
-BOOK = {_key(k): zh for ln in _RAW.strip().splitlines() for ks, _, zh in [ln.partition("=")] for k in ks.split("|")}
+def _load(raw):
+    """回傳 (一般句, 只在問句時用的)；原文結尾寫 ? 的放第二本"""
+    book, ask = {}, {}
+    for ln in raw.strip().splitlines():
+        ks, _, zh = ln.partition("=")
+        for k in ks.split("|"):
+            if _key(k):
+                (ask if k[-1] in _ASK else book)[_key(k)] = zh
+    return book, ask
 
 
-def clauses(text: str):
+_BOOKS = {"ko": _load(_RAW), "ja": _load(phrases_ja.RAW)}
+BOOK = _BOOKS["ko"][0]
+
+
+def _find(p: str, lang: str):
+    book, ask = _BOOKS[lang]
+    k = _key(p)
+    if p.rstrip()[-1:] in _ASK and p.strip():
+        return ask.get(k) or book.get(k)
+    return book.get(k) or (ask.get(k) if k not in book else None)
+
+
+def clauses(text: str, lang: str = "ko"):
     """[(片段, 中文或 None)]：先整段比對，再依標點拆開"""
-    k = _key(text)
-    if k in BOOK:
-        return [(text, BOOK[k])]
+    zh = _find(text, lang)
+    if zh:
+        return [(text, zh)]
     out = []
-    for p in re.split(r"(?<=[.!?,。，！？])\s*", text.strip()):
+    for p in re.split(r"(?<=[.!?,。，！？、])\s*" if lang == "ja" else r"(?<=[.!?,。，！？])\s*", text.strip()):
         if _key(p):
-            out.append((p, BOOK.get(_key(p))))
+            out.append((p, _find(p, lang)))
     return out
 
 
-def whole(text: str):
+def whole(text: str, lang: str = "ko"):
     """整段都是常用句就回中文，否則 None"""
-    c = clauses(text)
+    if lang not in _BOOKS:
+        return None
+    c = clauses(text, lang)
     if c and all(zh for _, zh in c):
-        q = "？" if text.rstrip().endswith("?") and len(c) == 1 and c[0][1][-1] not in "嗎哪來意說做點了" else ""
-        return "，".join(zh for _, zh in c) + q
+        q = "？" if text.rstrip()[-1:] in _ASK and len(c) == 1 and c[0][1][-1] not in "嗎哪來意說做點了" else ""
+        return "，".join(dict.fromkeys(zh for _, zh in c)) + q
     return None
 
 
-def splice(text: str, translate) -> str:
+def splice(text: str, translate, lang: str = "ko") -> str:
     """常用的片段用內建翻譯，其他部分才交給模型"""
-    c = clauses(text)
+    c = clauses(text, lang)
     if not any(zh for _, zh in c):
         return translate(text)
     out, buf = [], []
@@ -180,7 +205,7 @@ def splice(text: str, translate) -> str:
             buf.append(p)
             continue
         if buf:
-            out.append(translate(" ".join(buf)))
+            out.append(translate(("" if lang == "ja" else " ").join(buf)))
             buf = []
         if zh:
             out.append(zh)

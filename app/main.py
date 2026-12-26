@@ -326,7 +326,7 @@ class Controller:
         if not tr:
             return ""
         run = lambda t: tr.translate(t, lang, terms)
-        zh = phrases.splice(text, run) if lang == "ko" else run(text)
+        zh = phrases.splice(text, run, lang) if lang in ("ko", "ja") else run(text)
         return clean(zh, [b for _, b in terms]) or ""
 
     def _translate_worker(self):
@@ -347,8 +347,8 @@ class Controller:
                         text = kspace.fix(text, terms)
                     terms = names.with_names(text, lang, terms)
                     one = numfix.whole(text, lang) or names.single(text, lang, terms) if lang != "zh" else None
-                    if one is None and lang == "ko":
-                        one = phrases.whole(text)  # 常用句：直接用內建的正確翻譯
+                    if one is None and lang in ("ko", "ja"):
+                        one = phrases.whole(text, lang)  # 常用句：直接用內建的正確翻譯
                     if lang == "zh":
                         zh = glossary.zh_names(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), terms)
                     elif one:
@@ -375,8 +375,8 @@ class Controller:
                         text = kspace.fix(text, terms)
                     terms = names.with_names(text, lang, terms)
                     one = numfix.whole(text, lang) or names.single(text, lang, terms) if lang != "zh" else None
-                    if one is None and lang == "ko":
-                        one = phrases.whole(text)  # 常用句：直接用內建的正確翻譯
+                    if one is None and lang in ("ko", "ja"):
+                        one = phrases.whole(text, lang)  # 常用句：直接用內建的正確翻譯
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
                     from .llm import clean
                     zh = one or (self.gem.translate(text, lang, 2.5 if self.llm.ok else 6) if lang != "zh" else None)

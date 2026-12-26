@@ -2,7 +2,7 @@
 import re
 import threading
 
-from . import glossary, models, s2t
+from . import glossary, models, phrases, s2t
 
 NLLB = {
     "en": "eng_Latn", "ja": "jpn_Jpan", "ko": "kor_Hang",
@@ -31,6 +31,8 @@ def lang_of(tag: str, text: str, setting: str) -> str:
         return "zh"
     if t in NLLB and t not in ("ko", "ja"):
         return t
+    if any("\u4e00" <= c <= "\u9fff" for c in text) and (setting == "ja" or (setting == "auto" and t == "ja" and phrases.whole(text, "ja"))):
+        return "ja"  # 「大丈夫」「了解」：沒有假名的日文，不要當成中文
     if setting in ("zh", "yue", "nan"):
         return "zh"
     if setting == "ko" or t in ("ko", "ja"):  # 沒有韓文、日文字：照實際文字決定
