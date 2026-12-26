@@ -57,19 +57,20 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           set -e
-          mkdir -p assets/llama assets/speaker /tmp/ll
-          gh release download b13718 -R ggml-org/llama.cpp -p "llama-b13718-bin-win-cpu-x64.zip" -D /tmp/ll
-          unzip -q /tmp/ll/*.zip -d /tmp/ll/x
-          cp "$(find /tmp/ll/x -name llama-server.exe)" assets/llama/
-          find /tmp/ll/x -name '*.dll' -exec cp {} assets/llama/ \;
-          find /tmp/ll/x -iname 'LICENSE*' -exec cp {} assets/llama/ \;
+          L=ll_tmp; mkdir -p assets/llama assets/speaker $L
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-b13718-bin-win-cpu-x64.zip" -D $L
+          python -m zipfile -e $L/llama-b13718-bin-win-cpu-x64.zip $L/x
+          cp "$(find $L/x -name llama-server.exe)" assets/llama/
+          find $L/x -name '*.dll' -exec cp {} assets/llama/ \;
+          find $L/x -iname 'LICENSE*' -exec cp {} assets/llama/ \;
           for d in msvcp140 vcruntime140 vcruntime140_1; do cp /c/Windows/System32/$d.dll assets/llama/; done
           B=https://github.com/k2-fsa/sherpa-onnx/releases/download
-          curl -fsSL $B/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 | tar xj -C /tmp/ll
-          cp /tmp/ll/sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx assets/speaker/segmentation.int8.onnx
-          cp /tmp/ll/sherpa-onnx-pyannote-segmentation-3-0/LICENSE assets/speaker/LICENSE-segmentation
+          curl -fsSL $B/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 -o $L/seg.tar.bz2
+          python -c "import tarfile; tarfile.open('$L/seg.tar.bz2').extractall('$L', filter='data')"
+          cp $L/sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx assets/speaker/segmentation.int8.onnx
+          cp $L/sherpa-onnx-pyannote-segmentation-3-0/LICENSE assets/speaker/LICENSE-segmentation
           curl -fsSL -o assets/speaker/embedding.onnx $B/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
-          ls -la assets/llama assets/speaker
+          ls -la assets/llama assets/speaker; rm -rf $L
       - name: Windows 實際出字幕測試
         shell: bash
         timeout-minutes: 15
