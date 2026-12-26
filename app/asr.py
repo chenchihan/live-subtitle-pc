@@ -194,8 +194,6 @@ class Recognizer:
         buf = np.zeros(0, dtype=np.float32)
         live = np.zeros(0, dtype=np.float32)
         pre = np.zeros(0, dtype=np.float32)
-        hist = np.zeros(0, dtype=np.float32)  # 最近 20 秒，補回句首句尾被切掉的音
-        fed = 0                               # 已送進 VAD 的取樣數
         last_partial = 0.0
         last_audio = time.time()
         while self.running:
@@ -214,20 +212,12 @@ class Recognizer:
             n = len(buf) // 512 * 512
             for i in range(0, n, 512):
                 vad.accept_waveform(buf[i:i + 512])
-            hist = np.concatenate([hist, buf[:n]])[-16000 * 20:]
-            fed += n
             buf = buf[n:]
 
             finished = False
             while not vad.empty():
-                a = vad.front.start
-                b = a + len(vad.front.samples)
                 seg = np.array(vad.front.samples, dtype=np.float32)
                 vad.pop()
-                base = fed - len(hist)
-                lo, hi = a - 4000 - base, b + 1600 - base  # 前面多取 0.25 秒、後面 0.1 秒
-                if lo >= 0 and hi - lo > len(seg):
-                    seg = hist[lo:hi].copy()
                 with self._cv:
                     self._segs.append(seg)
                     self._cv.notify()

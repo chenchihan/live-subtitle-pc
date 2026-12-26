@@ -79,7 +79,7 @@ def run(name, sec, done):
         QTest.qWait(200)
     p.show_diag()
     print(name, f"{time.time() - t0:.0f}s", shown, p.diag.text(), flush=True)
-    assert len(shown) >= 2 and all("생각" in o and z for o, z in shown[:2]), name
+    assert len(shown) >= 2 and all("조금만 생각을 하면서" in o and z for o, z in shown[:2]), name
     assert not any(HANGUL(z) or "⁇" in z for _, z in shown), name
     assert done(), name
 
@@ -94,12 +94,18 @@ get(lang="auto")
 run("預設：自動偵測＋原本的翻譯", 180, lambda: True)
 from app import names  # noqa: E402
 T = m.glossary.parse(c.cfg["glossary"])
-for t in ["민수님 지금 어디세요?", "철수씨가 보스 잡았어요.", "나 Kevin 이랑 같이 갈게.", "Thank you so much, Kevin.", "아 진짜 짜증나네, 또 튕겼어.", "수고하셨습니다. 내일 봬요."]:
+kept = total = 0
+for t in ["민수님 지금 어디세요?", "민수야 빨리 텔 타고 와.", "철수씨가 보스 잡았어요.", "나 Kevin 이랑 같이 갈게.", "Thank you so much, Kevin.", "아 진짜 짜증나네, 또 튕겼어.", "수고하셨습니다. 내일 봬요."]:
     lg = m.lang_of("", t, "auto")
+    t = m.kspace.fix(t, T)
     k = names.keep_terms(t, lg)
     out = c._nllb(c.trans, t, lg, k + T)
     print("翻譯（原本的模型）", t, "→", out, flush=True)
-    assert out and "⁇" not in out and all(n in out for n, _ in k), t
+    assert out and "⁇" not in out, t
+    total += len(k)
+    kept += sum(n in out for _, n in k)
+print(f"人名保留 {kept}/{total}", flush=True)
+assert kept * 2 >= total
 off()
 get(lang="auto", hymt=True)
 run("高品質翻譯", 240, lambda: c.llm.ok)

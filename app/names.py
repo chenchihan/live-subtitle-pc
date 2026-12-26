@@ -1,6 +1,8 @@
 """人名、暱稱、遊戲 ID 照原文顯示，不要硬翻；只有一個單字的句子直接顯示。"""
 import re
 
+from . import kspace
+
 # 後面接敬稱、但不是人名的詞
 _NOT_KO = set("형 누나 언니 오빠 선생 사장 손 고객 부모 어머 아버 할머 할아버 아드 따 하느 하나 스 회원 여러분 길드장 길드원 총군 "
               "힐러 탱커 딜러 팀장 대표 부장 과장 교수 기사 의사 간호사 작가 감독 선배 후배 유저 운영자 관리자 방장 파티장 혈맹원 맹주 군주 아저 아가 날 글 솜 말 모 마음".split())
@@ -27,14 +29,18 @@ _KO_END = re.compile(r"(?:요|자|해|다|지|네|까|라|게|면|고|서|죠|�
 def keep_terms(text: str, lang: str):
     """這句裡要照原文顯示的名字 → [(原文, 原文)]，用法和自訂詞庫一樣"""
     out = []
+    pairs = []
     if lang == "ko":
-        out += [n for n in _KO.findall(text) if n not in _NOT_KO and n not in _KO_WORDS]
+        for m in _KO.finditer(text):  # 連敬稱一起換掉，翻譯模型比較不會弄丟
+            if m[1] not in _NOT_KO and m[1] not in _KO_WORDS:
+                pairs.append((m[1] + text[m.end():m.end() + 1], m[1]))
+        pairs += kspace.called(text)
         out += [n for n in _LATIN.findall(text) if len(n) >= 2]
     elif lang == "ja":
         out += [n for n in _JA.findall(text) if n not in _NOT_JA]
     elif lang == "en":
         out += [n for n in _CAP.findall(text) if not set(n.split()) & _NOT_EN]
-    return [(n, n) for n in dict.fromkeys(out)]
+    return list(dict.fromkeys(pairs + [(n, n) for n in out]))
 
 
 def single(text: str, lang: str, terms):

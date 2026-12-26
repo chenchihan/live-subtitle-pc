@@ -11,3 +11,4 @@ onnxruntime==1.28.0
 mss>=9.0
 psutil>=5.9
 websockets>=15.0
+kiwipiepy==0.26.0

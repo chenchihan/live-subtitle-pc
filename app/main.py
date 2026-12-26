@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import glossary, hotkey, models, names, s2t, tabcap, transcript
+from . import glossary, hotkey, kspace, models, names, s2t, tabcap, transcript
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .overlay import FONTS, SubtitleWindow
@@ -305,6 +305,8 @@ class Controller:
                     tr = self.trans  # 先取一份，避免切換遊戲模式時中途被清掉
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
+                    if lang == "ko" and self.source() == "audio":
+                        text = kspace.fix(text, terms)
                     terms = names.keep_terms(text, lang) + terms
                     one = names.single(text, lang, terms) if lang != "zh" else None
                     if lang == "zh":
@@ -328,6 +330,8 @@ class Controller:
                     tr = self.trans
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
+                    if lang == "ko" and self.source() == "audio":
+                        text = kspace.fix(text, terms)
                     terms = names.keep_terms(text, lang) + terms
                     one = names.single(text, lang, terms) if lang != "zh" else None
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
@@ -918,6 +922,7 @@ def _selftest():
     import os as _os
     import psutil  # noqa
     import websockets.sync.server  # noqa
+    assert kspace.fix("조 금만 생각 을 하 면서") == "조금만 생각을 하면서", "韓文斷詞器沒有作用"
     for f in ("llama/llama-server.exe", "speaker/segmentation.int8.onnx", "speaker/embedding.onnx"):
         assert _os.path.exists(asset(f)), "缺少 " + f
     assert _os.path.exists(asset("browser-ext/manifest.json")), "缺少瀏覽器擴充功能"
