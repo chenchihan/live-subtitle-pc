@@ -145,8 +145,10 @@ for k in [proc, *kids]:
         k.kill()
     except psutil.Error:
         pass
-QTest.qWait(1500)
-print("關掉視窗後", c.alive, c.win_mode, flush=True)
+t0 = time.time()
+while (c.alive or c.win_mode) and time.time() - t0 < 15:
+    QTest.qWait(100)
+print("關掉視窗後", c.alive, c.win_mode, f"{time.time() - t0:.1f} 秒", "視窗程式", c.win and c.win.poll(), flush=True)
 assert not c.alive and not c.win_mode
 proccap.ProcessCapture = real
 if not os.environ.get("FULL_TEST"):
