@@ -178,6 +178,10 @@ class Recognizer:
         def useful(t):
             if lang == "ko" and KANA.search(t):
                 return False  # 選韓文卻出現日文假名：是雜音或聽錯，不要拿去翻
+            if lang == "ja" and any("\uac00" <= c <= "\ud7a3" for c in t):
+                return False  # 選日文卻出現韓文：同上
+            if lang in ("ko", "ja") and t.strip(" .。").lower() == "the":
+                return False  # 短雜訊最常被寫成「The.」
             return t and any(c.isalnum() for c in t) and not ((whisper or taigi) and any(h in t.lower() for h in HALLU))
 
         threading.Thread(target=self._finals, args=(decode, useful, taigi), daemon=True, name="asr-final").start()

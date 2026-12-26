@@ -29,6 +29,8 @@ jobs:
           mkdir -p $M/whisper
           WH=https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main
           for f in small-tokens.txt small-encoder.int8.onnx small-decoder.int8.onnx; do curl -fsSL -o $M/whisper/$f $WH/$f; done
+      - name: 固定翻譯與方位檢查
+        run: python tests/unit_ja.py
       - name: End-to-end test
         env: { LOCALAPPDATA: /home/runner }
         run: python tests/e2e.py /tmp/wavs

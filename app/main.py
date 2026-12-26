@@ -595,7 +595,7 @@ class Panel(QWidget):
         gl.addWidget(gem)
         gl.addWidget(gem_box)
         gl.addWidget(QPushButton("進階：用擴充功能翻平常的分頁", clicked=self.install_ext))
-        gl.addWidget(hint("想更準的小技巧：① 韓國人的 Discord 或直播請選「韓文」，短句才不會被聽成日文；其他中英日影片用「自動偵測」；"
+        gl.addWidget(hint("想更準的小技巧：① 韓國人的 Discord 或直播請選「韓文」，短句才不會被聽成日文；日文影片或日本人的語音請選「日文」；其他用「自動偵測」；"
                           "② 影片有 CC 字幕時改用「讀畫面字幕」；③ 打開 Gemini 輔助翻譯。"))
         self.lang_note()
         v.addWidget(g)
@@ -852,7 +852,7 @@ class Panel(QWidget):
             self.lang_hint.setText("邊講邊出字用 SenseVoice，整句講完改用較準的 Qwen3-ASR。整句英文或中文也會自動分辨。"
                                    "要在 ② 下載約 940MB，還沒下載時先用一般模型；遊戲變卡就把下面的「韓文高精準辨識」關掉。")
         else:
-            self.lang_hint.setText(("選「韓文」時，整句中文、英文也會自動分辨，而且不會把短句誤聽成日文。" if self.c.cfg["lang"] == "ko" else "") + "中英日韓粵用 SenseVoice，快、可以邊講邊出字。其他語言請在選單選擇，或選「自動偵測（全部語言）」。")
+            self.lang_hint.setText(("選「韓文」時，整句中文、英文也會自動分辨，而且不會把短句誤聽成日文。" if self.c.cfg["lang"] == "ko" else "選「日文」時，短句比「自動偵測」不容易聽錯。" if self.c.cfg["lang"] == "ja" else "") + "中英日韓粵用 SenseVoice，快、可以邊講邊出字。其他語言請在選單選擇，或選「自動偵測（全部語言）」。")
 
     def restyle(self):
         self.c.sub.restyle()
