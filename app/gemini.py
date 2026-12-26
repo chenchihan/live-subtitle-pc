@@ -32,7 +32,7 @@ class GeminiTranslator:
             model = DEFAULT_MODEL
         src = "外語" if lang in ("auto", "multi") else LANG_LABEL.get(lang, "外語")
         ctx = "\n".join(f"{a} → {b}" for a, b in self.history)
-        terms = glossary.parse(self.cfg.get("glossary", ""))[:200]
+        terms = glossary.parse(self.cfg.get("glossary", ""))[:300]
         topic = self.cfg.get("topic", "").strip()[:200]
         extra = ""
         if lang == "ko":

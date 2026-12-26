@@ -41,6 +41,17 @@ class Resampler:
         return out.astype(np.float32)
 
 
+def boost_thread():
+    """收音很輕但不能等：就算開了遊戲模式，這個執行緒也要優先"""
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.GetCurrentThread.restype = ctypes.c_void_p
+        k.SetThreadPriority(ctypes.c_void_p(k.GetCurrentThread()), 2)  # THREAD_PRIORITY_HIGHEST
+    except Exception:
+        pass
+
+
 class LoopbackCapture:
     """on_chunk(samples: np.ndarray float32 16kHz) 約每 0.1 秒呼叫一次"""
 
@@ -66,6 +77,7 @@ class LoopbackCapture:
     def _run(self):
         import soundcard as sc
         warnings.filterwarnings("ignore", module="soundcard")
+        boost_thread()
         name = ""
         while self.running:
             try:
@@ -95,7 +107,7 @@ class LoopbackCapture:
 
     def _record(self, sc, mic, rate, name):
         rs = Resampler(rate)
-        with mic.recorder(samplerate=rate, blocksize=rate // 10) as rec:
+        with mic.recorder(samplerate=rate, blocksize=rate) as rec:  # 1 秒緩衝：電腦忙的時候才不會掉聲音
             last_check = time.time()
             while self.running:
                 data = rec.record(numframes=rate // 10)

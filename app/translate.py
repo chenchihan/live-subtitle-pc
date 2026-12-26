@@ -28,6 +28,14 @@ def lang_of(tag: str, text: str, setting: str) -> str:
         return t
     if setting in ("zh", "yue", "nan"):
         return "zh"
+    if setting == "ko":  # 韓國人夾雜整句英文、中文時，照實際文字決定從哪種語言翻
+        if any("\uac00" <= c <= "\ud7a3" for c in text):
+            return "ko"
+        if any("぀" <= c <= "ヿ" for c in text):
+            return "ja"
+        if any("一" <= c <= "鿿" for c in text):
+            return "zh"
+        return "en" if any(c.isascii() and c.isalpha() for c in text) else "ko"
     if setting not in ("auto", "multi"):
         return setting
     if any("぀" <= c <= "ヿ" for c in text):
@@ -90,9 +98,8 @@ class Translator:
         """terms：自訂詞庫 [(原文, 中文)]"""
         if lang == "zh":
             return s2t.convert(text)
-        found = glossary.hits(terms, text)
-        if found:
-            masked, codes = glossary.mask(text, found)
+        masked, codes = glossary.mask(text, terms)
+        if codes:
             zh = glossary.unmask(self._nllb(masked, lang), codes)
             if zh:
                 return zh

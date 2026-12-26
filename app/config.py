@@ -63,7 +63,9 @@ DEFAULTS = {
     "gemini_tr": False,      # Gemini 輔助翻譯（只送辨識好的文字）
     "gemini_key": "",
     "gemini_model": "gemini-3.5-flash-lite",
+    "ko_hq": True,           # 韓文整句用 Qwen3-ASR（較準、較吃 CPU）
     "glossary": "",          # 自訂詞庫，一行一個「原文=中文」
+    "glossary_ver": 0,       # 內建遊戲用語已補到第幾版
     "topic": "",             # 內容說明（給 Gemini 參考，例如 HIT2 遊戲語音）
     "eco": True,             # 遊戲模式：少用 CPU 執行緒＋降低程式優先順序，讓遊戲優先
 }
@@ -82,6 +84,10 @@ class Config(dict):
             self.update(data)
         except Exception:
             pass
+        from . import glossary
+        if self["glossary_ver"] < glossary.GAME_VER:
+            self["glossary"] = glossary.with_game_terms(self["glossary"])
+            self.set("glossary_ver", glossary.GAME_VER)
 
     def set(self, k, v):
         self[k] = v

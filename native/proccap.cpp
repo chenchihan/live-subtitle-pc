@@ -12,6 +12,10 @@
 #include <wrl/implements.h>
 #include <cstdio>
 #include <vector>
+#include <deque>
+#include <mutex>
+#include <condition_variable>
+#include <thread>
 #include <fcntl.h>
 #include <io.h>
 
@@ -105,7 +109,7 @@ int wmain(int argc, wchar_t** argv) {
     wf.wFormatTag = WAVE_FORMAT_PCM; wf.nChannels = 1; wf.nSamplesPerSec = 16000; wf.wBitsPerSample = 16;
     wf.nBlockAlign = 2; wf.nAvgBytesPerSec = 32000;
     DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
-    hr = h->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 2000000, 0, &wf, nullptr);
+    hr = h->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 10000000, 0, &wf, nullptr);
     if (FAILED(hr)) {
         // 同一個 client 初始化失敗就要重新取得
         auto h2 = Make<Handler>();
@@ -116,7 +120,7 @@ int wmain(int argc, wchar_t** argv) {
         if (FAILED(h2->hr)) return fail("activate2 result", h2->hr);
         h = h2;
         wf.nChannels = 2; wf.nSamplesPerSec = 48000; wf.nBlockAlign = 4; wf.nAvgBytesPerSec = 192000;
-        hr = h->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2000000, 0, &wf, nullptr);
+        hr = h->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 10000000, 0, &wf, nullptr);
         if (FAILED(hr)) return fail("initialize", hr);
         down = true;
     }
@@ -130,6 +134,27 @@ int wmain(int argc, wchar_t** argv) {
     if (FAILED(hr)) return fail("start", hr);
     fprintf(stderr, "ok %s\n", down ? "48000x2" : "16000x1");
     fflush(stderr);
+
+    // 收音不能被主程式拖慢：提高優先順序，輸出交給另一個執行緒（主程式忙的時候先排隊，最多約 30 秒）
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<std::vector<short>> pend;
+    size_t pendn = 0;
+    std::thread([&] {
+        for (;;) {
+            std::vector<short> b;
+            {
+                std::unique_lock<std::mutex> lk(mu);
+                cv.wait(lk, [&] { return !pend.empty(); });
+                b = std::move(pend.front());
+                pend.pop_front();
+                pendn -= b.size();
+            }
+            if (fwrite(b.data(), 2, b.size(), stdout) != b.size() || fflush(stdout) != 0) ExitProcess(0);  // 主程式關了就結束
+        }
+    }).detach();
 
     std::vector<short> out;
     int phase = 0;
@@ -156,8 +181,13 @@ int wmain(int argc, wchar_t** argv) {
                 }
             }
             cap->ReleaseBuffer(frames);
-            if (!out.empty() && fwrite(out.data(), 2, out.size(), stdout) != out.size()) return 0;  // 主程式關了就結束
-            fflush(stdout);
+            if (!out.empty()) {
+                std::lock_guard<std::mutex> lk(mu);
+                pendn += out.size();
+                pend.push_back(out);
+                while (pendn > 16000 * 30) { pendn -= pend.front().size(); pend.pop_front(); }
+                cv.notify_one();
+            }
         }
     }
 }

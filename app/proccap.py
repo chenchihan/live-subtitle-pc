@@ -8,7 +8,7 @@ import time
 
 import numpy as np
 
-from .audio import LoopbackCapture
+from .audio import LoopbackCapture, boost_thread
 from .paths import asset
 
 
@@ -72,6 +72,7 @@ class ProcessCapture:
             self.fallback.start()
 
     def _run(self):
+        boost_thread()
         warned_missing = False
         while self.running:
             pid = root_pid(self.name)

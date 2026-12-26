@@ -39,6 +39,35 @@ for text in ko:
 print(f"詞庫命中 {good}/{len(ko)}")
 assert good >= len(ko) - 1
 
+# 韓文高精準模型：用程式自己的下載器真的抓一次（含檢查碼），再走一遍完整收音流程，小聲也要聽得到
+import time  # noqa: E402
+import urllib.request  # noqa: E402
+from app import asr, config  # noqa: E402
+cfg = config.Config()
+cfg.update(lang="ko", source="audio", live_mode="stable")
+dl = models.Downloader(cfg)
+dl.start()
+while dl.running:
+    time.sleep(1)
+assert not dl.error and models.all_ready("ko"), dl.error
+vad = Path(asr.asset("silero_vad.onnx"))
+if not vad.exists():
+    urllib.request.urlretrieve("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx", vad)
+with wave.open(str(Path(sys.argv[1]) / "ko.wav")) as w:
+    ko_wav = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+got = []
+r = asr.Recognizer(cfg, lambda *a: None, lambda x, tag, dur: got.append(x), lambda m: print("notice", m))
+r.start()
+time.sleep(15)
+for lv in (1.0, 0.05):  # 第二次小聲，而且播完就完全沒有資料
+    for i in range(0, len(ko_wav), 1600):
+        r.feed(ko_wav[i:i + 1600] * lv)
+        time.sleep(0.1)
+    time.sleep(6)
+r.stop()
+print("韓文收音", got)
+assert sum("생각" in x for x in got) >= 2, got
+
 import sherpa_onnx  # noqa: E402
 d = models.group_dir("asr")
 rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),

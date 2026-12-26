@@ -1,4 +1,5 @@
 """置頂透明字幕條：一次一句、一定一行，可中文＋原文雙語、描邊字、半透明底、可拖曳、可點擊穿透。"""
+import time
 from collections import deque
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
@@ -19,6 +20,7 @@ class SubtitleWindow(QWidget):
         self.orig = ""
         self.queue = deque()
         self.showing = False
+        self._shown_at = 0.0
         self._sticky_w = 0.0
         self.sticky = False
         self._drag = None
@@ -127,7 +129,13 @@ class SubtitleWindow(QWidget):
         self._set(self.tail(msg, self.zh_font)[:80], "")
         self.hide_timer.start(5000)
 
+    def _hold(self):
+        """整句字幕至少留 1 秒，還有排隊的句子就先播完，才不會看起來像漏掉"""
+        return self.showing and (self.queue or time.time() - self._shown_at < 1.0)
+
     def live(self, orig, zh):
+        if self._hold():
+            return
         self.queue.clear(); self.next_timer.stop(); self.showing = False
         if orig.strip() == zh.strip():
             orig = ""
@@ -142,13 +150,21 @@ class SubtitleWindow(QWidget):
             orig = ""
         parts = self.split(zh or orig)
         oparts = self._split_orig(orig, len(parts))
-        self.queue.clear(); self.next_timer.stop(); self.showing = False
+        hold = self._hold()
+        if not hold:
+            self.queue.clear(); self.next_timer.stop(); self.showing = False
         start = len(parts) - 1 if was_live else 0
         for i, p in enumerate(parts):
             if i >= start:
                 ms = max(1000, min(4000, 700 + len(p) * 150))
                 self.queue.append((p, oparts[i] if i < len(oparts) else "", ms))
-        self._next()
+        while len(self.queue) > 5:  # 落後太多：略過最舊的（紀錄裡仍找得到）
+            self.queue.popleft()
+        if hold:
+            left = 1000 - int((time.time() - self._shown_at) * 1000)
+            self.next_timer.start(max(1, min(left, max(0, self.next_timer.remainingTime()))))
+        else:
+            self._next()
 
     def _next(self):
         self.showing = False
@@ -158,9 +174,10 @@ class SubtitleWindow(QWidget):
         self.showing = True
         self.sticky = False
         self._sticky_w = 0
+        self._shown_at = time.time()
         self._set(p, o)
-        if len(self.queue) >= 2:
-            ms = ms * 2 // 3
+        if self.queue:  # 後面還有句子就播快一點
+            ms = max(1000, ms // (1 + len(self.queue)))
         self.next_timer.start(ms)
         self.hide_timer.start(ms + 2500)
 

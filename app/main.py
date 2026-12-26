@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
-                               QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider,
+                               QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from . import glossary, hotkey, models, s2t, tabcap, transcript
@@ -57,6 +57,7 @@ class Controller:
         self.gem = GeminiTranslator(self.cfg, lambda m: self.b.notice.emit(m))
         self.latest_live = None
         self.live_seq = 0
+        self._live_shown = False
         self.log = transcript.Transcript()
         self.downloader = models.Downloader(self.cfg)
         self.screen = None
@@ -77,9 +78,9 @@ class Controller:
             self.start()
 
     def start(self):
-        if not models.all_ready(self.cfg["lang"], self.cfg["source"]):
+        if not models.all_ready(self.cfg["lang"], self.cfg["source"], self.cfg["ko_hq"]):
             self.panel.show_normal()
-            name, size = models.missing(self.cfg["lang"], self.cfg["source"])
+            name, size = models.missing(self.cfg["lang"], self.cfg["source"], self.cfg["ko_hq"])
             msg = f"請先在 ② 按「下載{name}」（{size}），下載完成後就能開字幕。"
             QMessageBox.information(self.panel, APP_NAME, msg)
             return
@@ -216,6 +217,7 @@ class Controller:
                     zh = s2t.convert(text) if lang == "zh" else tr.translate(text, lang, terms) if tr else ""
                     if lv[0] == self.live_seq:
                         self.b.live.emit("" if lang == "zh" else text, zh)
+                        self._live_shown = True
                 else:
                     _, text, tag, dur = job
                     tr = self.trans
@@ -226,7 +228,9 @@ class Controller:
                     if zh is None:
                         zh = s2t.convert(text) if lang == "zh" else tr.translate(text, lang, terms) if tr else ""
                     orig = "" if lang == "zh" else text
-                    self.b.final.emit(orig, zh, True)
+                    # 前半句已經即時顯示過，長句才只播最後一段；沒顯示過就整句播完
+                    self.b.final.emit(orig, zh, self._live_shown)
+                    self._live_shown = False
                     self.log.add(orig, zh, dur)
             except Exception as e:
                 self.b.notice.emit(f"翻譯錯誤：{e}")
@@ -395,6 +399,9 @@ class Panel(QWidget):
         gem_box.setVisible(cfg["gemini_tr"])
         gem.toggled.connect(lambda x: (cfg.set("gemini_tr", x), gem_box.setVisible(x)))
         gl.addWidget(QPushButton("自訂詞庫（固定人名、王名、遊戲用語的翻法）", clicked=self.edit_glossary))
+        hq = QCheckBox("韓文高精準辨識（選「韓文」時有效，較準但較吃 CPU）", checked=cfg["ko_hq"])
+        hq.toggled.connect(lambda x: (self.set_restart("ko_hq", x), self.lang_note(), self.refresh_model()))
+        gl.addWidget(hq)
         gl.addWidget(gem)
         gl.addWidget(gem_box)
         gl.addWidget(hint("想更準的小技巧：① 知道影片是什麼語言就直接選，不要用自動偵測；"
@@ -445,8 +452,18 @@ class Panel(QWidget):
         rec.toggled.connect(lambda x: cfg.set("record", x))
         gl.addWidget(rec)
         self.tlist = QListWidget()
-        self.tlist.setMaximumHeight(130)
+        self.tlist.setMaximumHeight(80)
+        self.tlist.currentRowChanged.connect(lambda _: self.show_lines(True))
         gl.addWidget(self.tlist)
+        self.tabs = QTabWidget()
+        self.pages = []
+        for name in ("翻譯", "原文"):
+            page = QPlainTextEdit(readOnly=True)
+            page.setMinimumHeight(220)
+            self.tabs.addTab(page, name)
+            self.pages.append(page)
+        self._shown = None  # 目前顯示的（檔案, 大小）
+        gl.addWidget(self.tabs)
         row = QHBoxLayout()
         for t, k in (("存 TXT", "txt"), ("存 SRT 雙語", "srt2"), ("存 SRT 中文", "srt1")):
             row.addWidget(QPushButton(t, clicked=lambda _=False, k=k: self.export(k)))
@@ -491,6 +508,8 @@ class Panel(QWidget):
         c.b.state.connect(self.refresh)
         self.timer = QTimer(self, interval=500, timeout=self.refresh_model)
         self.timer.start()
+        self.line_timer = QTimer(self, interval=1000, timeout=self.show_lines)
+        self.line_timer.start()
         self.refresh()
         self.refresh_model()
         self.reload_list()
@@ -579,11 +598,8 @@ class Panel(QWidget):
         v.addWidget(box)
 
         def add_game():
-            have = {a for a, _ in glossary.parse(box.toPlainText())}
-            new = [f"{a}={b}" for a, b in glossary.parse(glossary.GAME_KO) if a not in have]
-            if new:
-                box.appendPlainText("\n".join(new))
-        v.addWidget(QPushButton("加入韓文遊戲常用詞", clicked=add_game))
+            box.setPlainText(glossary.with_game_terms(box.toPlainText()))
+        v.addWidget(QPushButton("補回內建的韓文遊戲用語", clicked=add_game))
         v.addWidget(QLabel("內容說明（選填，只有開 Gemini 輔助翻譯時有用）"))
         topic = QLineEdit(cfg["topic"])
         topic.setPlaceholderText("例如：HIT2 遊戲的 Discord 語音，血盟成員討論打王")
@@ -616,6 +632,9 @@ class Panel(QWidget):
                                    "模型較大，講完一句才出字，建議 8 核心以上的電腦；第一次要在 ② 下載約 1.6GB。準確度約七成，俗語、人名可能寫錯。")
         elif need_whisper(self.c.cfg["lang"]):
             self.lang_hint.setText("這個語言用 Whisper 多語言模型（約 99 種語言），比較慢，講完一句才出字。第一次要在 ② 下載約 375MB。")
+        elif self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
+            self.lang_hint.setText("邊講邊出字用 SenseVoice，整句講完改用較準的 Qwen3-ASR。整句英文或中文也會自動分辨。"
+                                   "第一次要在 ② 下載約 940MB；遊戲變卡就把下面的「韓文高精準辨識」關掉。")
         else:
             self.lang_hint.setText("中英日韓粵用 SenseVoice，快、可以邊講邊出字。其他語言請在選單選擇，或選「自動偵測（全部語言）」。")
 
@@ -643,8 +662,8 @@ class Panel(QWidget):
         self.mlabel.setText(d.text())
         if self.c.screen:
             self.scr_status.setText("狀態：" + self.c.screen.status)
-        ready = models.all_ready(self.c.cfg["lang"], self.c.cfg["source"])
-        name, size = models.missing(self.c.cfg["lang"], self.c.cfg["source"])
+        ready = models.all_ready(self.c.cfg["lang"], self.c.cfg["source"], self.c.cfg["ko_hq"])
+        name, size = models.missing(self.c.cfg["lang"], self.c.cfg["source"], self.c.cfg["ko_hq"])
         self.dl_btn.setText(f"下載{name}（{size}）")
         self.dl_btn.setVisible(not ready)
         self.dl_btn.setEnabled(not d.running)
@@ -668,6 +687,39 @@ class Panel(QWidget):
         self.act_toggle.setText(self.btn.text())
         self.tray.setIcon(make_icon(c.running))
         self.reload_list()
+
+    def show_lines(self, force=False):
+        """把選到的那一場字幕放進「翻譯」「原文」兩頁；正在錄的那場每秒更新"""
+        if not force and (not self.isVisible() or self.isMinimized()):
+            return
+        from pathlib import Path
+        f = self.c.log.file
+        newest = self.tlist.item(0).data(Qt.UserRole) if self.tlist.count() else ""
+        if not force and f and f.exists() and f.stat().st_size and newest != str(f):
+            self.reload_list()  # 新的一場有第一句了
+            return
+        it = self.tlist.currentItem()
+        if not it:
+            for p in self.pages:
+                p.setPlainText("")
+            self._shown = None
+            return
+        f = Path(it.data(Qt.UserRole))
+        try:
+            key = (str(f), f.stat().st_size)
+            if key == self._shown:
+                return
+            rows = transcript.lines(f)
+        except OSError:
+            return
+        same = self._shown and self._shown[0] == key[0]
+        self._shown = key
+        it.setText(transcript.label(f))
+        for p, pick in zip(self.pages, (lambda o, z: z or o, lambda o, z: o or z)):
+            bar = p.verticalScrollBar()
+            old, bottom = bar.value(), bar.value() >= bar.maximum() - 4
+            p.setPlainText("\n".join(f"[{transcript._hms(st, False)}] {pick(o, z)}" for st, _, o, z in rows))
+            bar.setValue(old if same and not bottom else bar.maximum())  # 往上翻舊的時候不要被拉走
 
     def reload_list(self):
         self.tlist.clear()
