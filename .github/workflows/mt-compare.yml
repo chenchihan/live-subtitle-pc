@@ -1,9 +1,12 @@
 # 手動執行：比較電腦上的翻譯模型（韓文遊戲語音 → 台灣中文）。不發佈任何東西
 name: mt-compare
-on: { workflow_dispatch: {} }
+on:
+  workflow_dispatch:
+    inputs: { what: { type: string, default: mt } }
 permissions: { contents: read }
 jobs:
   cmp:
+    if: inputs.what != 'voices'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,3 +18,16 @@ jobs:
           mkdir -p /tmp/l && cd /tmp/l
           gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
           cd $GITHUB_WORKSPACE && lscpu | grep "Model name" && python tests/mt_compare.py
+  voices:
+    if: inputs.what == 'voices'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - env: { LOCALAPPDATA: /home/runner }
+        run: |
+          pip install -q "numpy<2.3" sherpa-onnx pyarrow soundfile
+          mkdir -p assets/speaker
+          curl -fsSL -o assets/speaker/embedding.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
+          python tests/voices.py

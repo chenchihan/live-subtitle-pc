@@ -3,7 +3,6 @@ import os
 import queue
 import sys
 import threading
-import webbrowser
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
@@ -21,8 +20,6 @@ from .paths import APP_NAME, EXPORT_DIR, VERSION, BUILD, asset
 from .translate import Translator, lang_of
 from .config import threads as cfg_threads, apply_priority
 
-SUPPORT_URL = "https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=subtitlepc"
-ISSUE_URL = "https://github.com/steve19860004/live-subtitle-pc/issues/new/choose"
 
 
 class NoWheel(QObject):
@@ -37,8 +34,8 @@ class NoWheel(QObject):
 
 class Bridge(QObject):
     """背景執行緒 → UI 執行緒"""
-    live = Signal(str, str)
-    final = Signal(str, str, bool)
+    live = Signal(str, str, object)
+    final = Signal(str, str, bool, object)
     notice = Signal(str)
     toggle = Signal()
     state = Signal()
@@ -301,15 +298,15 @@ class Controller:
                      (r[0] + r[2] - g.x()) / g.width(), (r[1] + r[3] - g.y()) / g.height())
 
     # ---------- 辨識 → 翻譯 ----------
-    def _on_live(self, text, tag):
+    def _on_live(self, text, tag, who=None):
         self.live_seq += 1
-        self.latest_live = (self.live_seq, text, tag)
+        self.latest_live = (self.live_seq, text, tag, who)
         self.tq.put(("live",))
 
-    def _on_final(self, text, tag, dur):
+    def _on_final(self, text, tag, dur, who=None):
         self.live_seq += 1
         self.latest_live = None
-        self.tq.put(("final", text, tag, dur))
+        self.tq.put(("final", text, tag, dur, who))
 
     def _load_trans(self):
         try:
@@ -340,7 +337,7 @@ class Controller:
                     lv = self.latest_live
                     if not lv or lv[0] != self.live_seq or not self.tq.empty():
                         continue  # 已經有更新的句子，丟掉舊的即時字幕
-                    _, text, tag = lv
+                    _, text, tag, who = lv
                     tr = self.trans  # 先取一份，避免切換遊戲模式時中途被清掉
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
@@ -364,10 +361,10 @@ class Controller:
                     if not zh:
                         continue  # 沒翻出來就不顯示，不要拿外文頂替
                     if lv[0] == self.live_seq:
-                        self.b.live.emit("" if lang == "zh" else text, zh)
+                        self.b.live.emit("" if lang == "zh" else text, zh, who)
                         self._live_shown = True
                 else:
-                    _, text, tag, dur = job
+                    _, text, tag, dur, who = job
                     tr = self.trans
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
@@ -382,8 +379,8 @@ class Controller:
                     zh = one or (self.gem.translate(text, lang, 2.5 if self.llm.ok else 6) if lang != "zh" else None)
                     zh = clean(zh, [b for _, b in terms]) if zh else None
                     if zh is None and lang != "zh":
-                        def partial(t, o=text):  # 邊翻邊顯示，不用等整句
-                            self.b.live.emit(o, t)
+                        def partial(t, o=text, w=who):  # 邊翻邊顯示，不用等整句
+                            self.b.live.emit(o, t, w)
                             self._live_shown = True
                         behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 2  # 塞車時先用快的
                         zh = (None if behind else self.llm.translate(text, lang, terms, partial)) or self._nllb(tr, text, lang, terms)
@@ -392,7 +389,7 @@ class Controller:
                     orig = "" if lang == "zh" else text
                     # 前半句已經即時顯示過，長句才只播最後一段；沒顯示過就整句播完
                     if zh:
-                        self.b.final.emit(orig, zh, self._live_shown)
+                        self.b.final.emit(orig, zh, self._live_shown, who)
                     self._live_shown = False
                     self.log.add(orig, zh, dur)
             except Exception as e:
@@ -580,9 +577,12 @@ class Panel(QWidget):
         mt.toggled.connect(lambda x: (self.set_restart("hymt", x), self.refresh_model()))
         gl.addWidget(mt)
         gl.addWidget(hint("Gemini 額度用完時由它接手，語意最接近 Gemini。會多用約 2GB 記憶體。"))
-        gpu = QCheckBox("Hy-MT2 用顯示卡加速（遊戲變卡就關掉）", checked=cfg["hymt_gpu"])
+        gpu = QCheckBox("Hy-MT2 用顯示卡加速（玩遊戲時不要開）", checked=cfg["hymt_gpu"])
         gpu.toggled.connect(lambda x: self.set_restart("hymt_gpu", x))
         gl.addWidget(gpu)
+        col = QCheckBox("不同聲線用不同顏色", checked=cfg["spk_color"])
+        col.toggled.connect(lambda x: self.set_restart("spk_color", x))
+        gl.addWidget(col)
         spk = QCheckBox("不同人接著講話時自動拆句", checked=cfg["split_spk"])
         spk.toggled.connect(lambda x: self.set_restart("split_spk", x))
         gl.addWidget(spk)
@@ -660,15 +660,6 @@ class Panel(QWidget):
         gl.addWidget(hint("存到「文件 → 即時繁中字幕」。時間從開始字幕起算，SRT 搭配原影片時可能需在播放器調整延遲。"))
         v.addWidget(g)
 
-        g = QGroupBox("☕ 支持開發・回報問題")
-        gl = QVBoxLayout(g)
-        gl.addWidget(hint("本程式永久免費、不鎖功能。大部分改進來自網友回報；覺得好用的話，歡迎請開發者喝杯咖啡，讓工具繼續更新。"))
-        row = QHBoxLayout()
-        row.addWidget(QPushButton("☕ 支持開發（贊助）", clicked=lambda: webbrowser.open(SUPPORT_URL)))
-        row.addWidget(QPushButton("🐞 回報問題／建議", clicked=lambda: webbrowser.open(ISSUE_URL)))
-        gl.addLayout(row)
-        v.addWidget(g)
-
         g = QGroupBox("說明")
         gl = QVBoxLayout(g)
         gl.addWidget(hint("• 抓的是「電腦正在播放的聲音」：瀏覽器、PotPlayer、VLC、LINE 通話、遊戲都可以。\n"
@@ -693,7 +684,6 @@ class Panel(QWidget):
         self.act_toggle = QAction("開始字幕", self, triggered=c.toggle)
         m.addAction(self.act_toggle)
         m.addAction(QAction("設定", self, triggered=self.show_normal))
-        m.addAction(QAction("☕ 支持開發", self, triggered=lambda: webbrowser.open(SUPPORT_URL)))
         m.addSeparator()
         m.addAction(QAction("結束程式", self, triggered=self.quit))
         self.tray.setContextMenu(m)

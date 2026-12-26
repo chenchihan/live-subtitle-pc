@@ -55,8 +55,8 @@ class Part(np.ndarray):
 class Recognizer:
     def __init__(self, cfg, on_live, on_final, on_notice):
         self.cfg = cfg
-        self.on_live = on_live          # (text, lang)
-        self.on_final = on_final        # (text, lang, dur_sec)
+        self.on_live = on_live          # (text, lang, 第幾個人或 None)
+        self.on_final = on_final        # (text, lang, dur_sec, 第幾個人或 None)
         self.on_notice = on_notice
         self.q = queue.Queue(maxsize=600)
         self.running = False
@@ -67,6 +67,7 @@ class Recognizer:
         self.level = 0.0                # 最近的音量、已辨識句數：給設定視窗顯示狀態
         self.count = 0
         self._busy = False
+        self.voices = None              # 認聲線（字幕換顏色）
 
     def start(self):
         self.running = True
@@ -194,6 +195,7 @@ class Recognizer:
         threading.Thread(target=self._load_hq, daemon=True, name="asr-hq").start()
 
         level = Leveler()
+        who = None                      # 這句是誰講的（還沒講完時）
         buf = np.zeros(0, dtype=np.float32)
         live = np.zeros(0, dtype=np.float32)
         pre = np.zeros(0, dtype=np.float32)
@@ -227,6 +229,7 @@ class Recognizer:
                 finished = True
             if finished:
                 live = np.zeros(0, dtype=np.float32)
+                who = None
                 continue
 
             iv = 0.0 if (whisper or taigi) else {"fast": 0.6, "stable": 0.0}.get(self.cfg["live_mode"], 1.5)
@@ -240,10 +243,18 @@ class Recognizer:
                     last_partial = now
                     t, l = decode(live)
                     if useful(t):
-                        self.on_live(t, l)
+                        if who is None and len(live) >= 16000:
+                            who = self._who(live, False)
+                        self.on_live(t, l, who)
             else:
-                live = np.zeros(0, dtype=np.float32)
+                live, who = np.zeros(0, dtype=np.float32), None
                 pre = np.concatenate([pre, chunk])[-4800:]
+
+    def _who(self, x, learn=True):
+        try:
+            return self.voices(x, learn) if self.voices else None
+        except Exception:
+            return None  # 認不出來就用白色，不要影響字幕
 
     def _finals(self, decode, useful, taigi):
         """整句辨識（獨立執行緒）"""
@@ -255,6 +266,12 @@ class Recognizer:
                 split = TurnSplitter()
             except Exception as e:
                 self.on_notice(f"無法分辨說話者：{e}")
+        if not taigi and self.cfg.get("spk_color", True):
+            try:
+                from .turns import Voices
+                self.voices = Voices()
+            except Exception as e:
+                self.on_notice(f"無法分辨聲線：{e}")
         gap = np.zeros(3200, dtype=np.float32)
         while self.running:
             with self._cv:
@@ -301,7 +318,7 @@ class Recognizer:
                     t, l = decode(seg)
                 if useful(t):
                     self.count += 1
-                    self.on_final(t, l, len(seg) / 16000)
+                    self.on_final(t, l, len(seg) / 16000, self._who(seg))
             except Exception as e:
                 self.on_notice(f"辨識錯誤：{e}")
             finally:

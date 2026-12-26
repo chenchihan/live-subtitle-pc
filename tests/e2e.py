@@ -56,7 +56,7 @@ if not vad.exists():
 with wave.open(str(Path(sys.argv[1]) / "ko.wav")) as w:
     ko_wav = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
 got = []
-r = asr.Recognizer(cfg, lambda *a: None, lambda x, tag, dur: got.append(x), lambda m: print("notice", m))
+r = asr.Recognizer(cfg, lambda *a: None, lambda x, tag, dur, who=None: got.append(x), lambda m: print("notice", m))
 r.start()
 time.sleep(15)
 for lv in (1.0, 0.05):  # 第二次小聲，而且播完就完全沒有資料

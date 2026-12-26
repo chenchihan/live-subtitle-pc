@@ -101,7 +101,7 @@ class LlmTranslator:
         """先試顯示卡（Vulkan）；太慢、結果不對或開不起來就改用 CPU"""
         try:
             err = None
-            for gpu in ([True, False] if self.cfg.get("hymt_gpu", True) else [False]):
+            for gpu in ([True, False] if self.cfg.get("hymt_gpu", False) else [False]):
                 if gen != self._gen:
                     return
                 try:
@@ -129,15 +129,15 @@ class LlmTranslator:
             port = s.getsockname()[1]
         key = secrets.token_hex(16)
         cores = os.cpu_count() or 4
-        threads = min(4, max(2, cores // 4)) if self.cfg.get("eco", True) else min(6, max(2, cores // 2))
+        threads = 2 if self.cfg.get("eco", True) else min(4, max(2, cores // 2))  # 實測 2 條和 4 條只差 0.03 秒
         proc = subprocess.Popen(
             [str(exe), "-m", str(models.group_dir("hymt") / MODEL), "-t", str(threads), "-c", "2048", "-np", "1",
              *(["-ngl", "99"] if gpu else ["-ngl", "0", "--device", "none"]),
              "--jinja", "--host", "127.0.0.1", "--port", str(port)],
             env={**os.environ, "LLAMA_API_KEY": key}, cwd=str(exe.parent), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            # 每句只算不到一秒：用一般優先順序，不要跟著遊戲模式一起排隊
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0))
+            # 低於遊戲的優先順序：遊戲要用 CPU 時讓遊戲先
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
         try:
             self.job = _die_with_us(proc)
         except Exception:
