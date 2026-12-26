@@ -343,7 +343,7 @@ class Controller:
                     lang = lang_of(tag, text, self.cfg["lang"])
                     if lang == "ko" and self.source() == "audio":
                         text = kspace.fix(text, terms)
-                    terms = names.keep_terms(text, lang) + terms
+                    terms = names.with_names(text, lang, terms)
                     one = names.single(text, lang, terms) if lang != "zh" else None
                     if one is None and lang == "ko":
                         one = phrases.whole(text)  # 常用句：直接用內建的正確翻譯
@@ -370,7 +370,7 @@ class Controller:
                     lang = lang_of(tag, text, self.cfg["lang"])
                     if lang == "ko" and self.source() == "audio":
                         text = kspace.fix(text, terms)
-                    terms = names.keep_terms(text, lang) + terms
+                    terms = names.with_names(text, lang, terms)
                     one = names.single(text, lang, terms) if lang != "zh" else None
                     if one is None and lang == "ko":
                         one = phrases.whole(text)  # 常用句：直接用內建的正確翻譯

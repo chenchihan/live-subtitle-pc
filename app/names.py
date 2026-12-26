@@ -49,6 +49,12 @@ def keep_terms(text: str, lang: str):
     return list(dict.fromkeys(pairs + [(n, n) for n in out]))
 
 
+def with_names(text: str, lang: str, terms):
+    """人名＋詞庫；詞庫裡有的詞一律照詞庫，不要被當成人名原文照抄（Brogy→布洛基）"""
+    known = {a.lower() for a, _ in terms}
+    return [p for p in keep_terms(text, lang) if p[1].lower().split("'")[0] not in known] + terms
+
+
 def single(text: str, lang: str, terms):
     """只有一個單字：回傳要直接顯示的字；需要翻譯就回 None"""
     w = text.strip().strip(".,!?。，！？…~ ")

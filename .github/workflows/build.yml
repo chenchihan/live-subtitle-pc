@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - name: Install
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -c constraints.txt
       - name: Fetch VAD model
         shell: bash
         run: curl -fsSL -o assets/silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
@@ -98,6 +98,12 @@ jobs:
         run: |
           Copy-Item README.md dist/LiveSubtitle/說明.txt
           Compress-Archive -Path dist/LiveSubtitle -DestinationPath LiveSubtitlePC.zip
+      - name: 更新檔（只含和 build 23 不同的檔案）
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}", PYTHONUTF8: "1" }
+        run: |
+          mkdir base && gh release download v1.6.0-build23 -p LiveSubtitlePC.zip -D base
+          python tests/make_update.py base/LiveSubtitlePC.zip dist/LiveSubtitle LiveSubtitlePC-update.zip
       - name: Version
         id: v
         shell: bash
@@ -107,7 +113,11 @@ jobs:
           tag_name: v${{ steps.v.outputs.ver }}-build${{ github.run_number }}
           name: 即時繁中字幕 電腦版 v${{ steps.v.outputs.ver }}（build ${{ github.run_number }}）
           make_latest: true
-          files: LiveSubtitlePC.zip
+          files: |
+            LiveSubtitlePC.zip
+            LiveSubtitlePC-update.zip
           body: |
+            已經有 build 23 以上：只要下載 LiveSubtitlePC-update.zip，先結束程式，把裡面的檔案全部複製到 LiveSubtitle.exe 所在的資料夾，選「取代」。
+            第一次安裝：
             Windows 10／11 64 位元。下載 LiveSubtitlePC.zip → 解壓縮 → 執行 LiveSubtitle.exe。
             第一次使用請在程式內按「下載模型」（約 860MB）。中英日韓粵以外的語言另需多語言模型（約 375MB，選到該語言時再下載）。
