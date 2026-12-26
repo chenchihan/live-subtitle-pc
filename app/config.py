@@ -65,7 +65,6 @@ DEFAULTS = {
     "gemini_model": "gemini-3.5-flash-lite",
     "ver": 0,
     "hymt": False,           # 整句改用 Hy-MT2 翻譯（選用，要另外下載）
-    "hymt_gpu": False,       # Hy-MT2 用顯示卡加速（會和遊戲搶顯示卡，預設關）
     "spk_color": True,       # 不同聲線用不同顏色
     "split_spk": True,       # 依說話的人拆句
     "ko_hq": False,          # 韓文整句用 Qwen3-ASR（較準、較吃 CPU）

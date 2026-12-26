@@ -348,12 +348,12 @@ class Controller:
                     if one is None and lang == "ko":
                         one = phrases.whole(text)  # 常用句：直接用內建的正確翻譯
                     if lang == "zh":
-                        zh = s2t.convert(text)
+                        zh = s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text))
                     elif one:
                         zh = one
                     elif self.llm.ok:
                         # 高品質翻譯開著時，講到一半的字幕：遊戲模式不翻（省 CPU），否則也用它翻
-                        if self.cfg["eco"] and not self.llm.gpu:
+                        if self.cfg["eco"]:
                             continue
                         zh = self.llm.translate(text, lang, terms)
                     else:
@@ -385,7 +385,7 @@ class Controller:
                         behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 2  # 塞車時先用快的
                         zh = (None if behind else self.llm.translate(text, lang, terms, partial)) or self._nllb(tr, text, lang, terms)
                     if lang == "zh":
-                        zh = s2t.convert(text)
+                        zh = s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text))
                     orig = "" if lang == "zh" else text
                     # 前半句已經即時顯示過，長句才只播最後一段；沒顯示過就整句播完
                     if zh:
@@ -577,9 +577,6 @@ class Panel(QWidget):
         mt.toggled.connect(lambda x: (self.set_restart("hymt", x), self.refresh_model()))
         gl.addWidget(mt)
         gl.addWidget(hint("Gemini 額度用完時由它接手，語意最接近 Gemini。會多用約 2GB 記憶體。"))
-        gpu = QCheckBox("Hy-MT2 用顯示卡加速（玩遊戲時不要開）", checked=cfg["hymt_gpu"])
-        gpu.toggled.connect(lambda x: self.set_restart("hymt_gpu", x))
-        gl.addWidget(gpu)
         col = QCheckBox("不同聲線用不同顏色", checked=cfg["spk_color"])
         col.toggled.connect(lambda x: self.set_restart("spk_color", x))
         gl.addWidget(col)
@@ -879,7 +876,7 @@ class Panel(QWidget):
             if self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
                 out.append("韓文高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
         if c.running and c.cfg["hymt"] and c.cfg["lang"] not in ("zh", "yue", "nan"):
-            out.append("高品質翻譯：" + (f"使用中（{'顯示卡' if c.llm.gpu else 'CPU'}，約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if models.ready("hymt") and not c.llm.failed else "還沒下載，先用一般翻譯" if not models.ready("hymt") else "無法使用"))
+            out.append("高品質翻譯：" + (f"使用中（約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if models.ready("hymt") and not c.llm.failed else "還沒下載，先用一般翻譯" if not models.ready("hymt") else "無法使用"))
         if c.running and c.gem.enabled():
             out.append("Gemini：" + c.gem.status())
         if c.last_notice:

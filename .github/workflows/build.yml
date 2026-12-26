@@ -58,8 +58,8 @@ jobs:
         run: |
           set -e
           L=ll_tmp; mkdir -p assets/llama assets/speaker $L
-          gh release download b13718 -R ggml-org/llama.cpp -p "llama-b13718-bin-win-vulkan-x64.zip" -D $L
-          python -m zipfile -e $L/llama-b13718-bin-win-vulkan-x64.zip $L/x
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-b13718-bin-win-cpu-x64.zip" -D $L
+          python -m zipfile -e $L/llama-b13718-bin-win-cpu-x64.zip $L/x
           cp "$(find $L/x -name llama-server.exe)" assets/llama/
           find $L/x -name '*.dll' -exec cp {} assets/llama/ \;
           find $L/x -iname 'LICENSE*' -exec cp {} assets/llama/ \;

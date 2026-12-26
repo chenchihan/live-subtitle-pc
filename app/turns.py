@@ -38,7 +38,7 @@ class Voices:
     """認聲線：同一個人固定同一個編號（0 起算），給字幕換顏色。不確定時回 None（白色），不要亂猜。"""
     MAX = 8
 
-    def __init__(self, same=0.5, new=0.35, min_new=1.2):
+    def __init__(self, same=0.58, new=0.5, min_new=2.0):
         self.same, self.new, self.min_new = same, new, min_new
         self.people = []  # [聲線總和, 累積秒數, 最後出現的順序]
         self.n = 0
