@@ -92,10 +92,11 @@ class Translator:
             return s2t.convert(text)
         found = glossary.hits(terms, text)
         if found:
-            zh = self._nllb(glossary.substitute(text, found), lang)
-            if glossary.accepted(zh, found):
+            masked, codes = glossary.mask(text, found)
+            zh = glossary.unmask(self._nllb(masked, lang), codes)
+            if zh:
                 return zh
-        return self._nllb(text, lang)  # 沒用到詞庫，或換詞後翻壞了：照原文翻
+        return self._nllb(text, lang)  # 沒用到詞庫，或代號被翻掉了：照原文翻
 
     def _nllb(self, text: str, lang: str) -> str:
         src = NLLB.get(lang, "eng_Latn")
