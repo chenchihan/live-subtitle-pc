@@ -126,6 +126,17 @@ assert c.win_mode and c.alive and seen == [proc.pid] and kids
 c.open_window("https://example.com")  # 再開一頁：沿用同一個視窗程式
 QTest.qWait(3000)
 assert c.win.pid == proc.pid and c.alive
+# 平常的瀏覽器和專用視窗同名：要能分得出來
+import subprocess  # noqa: E402
+mine = subprocess.Popen([webwin.find_browser(), "--user-data-dir=" + tempfile.mkdtemp(), "--no-first-run", "about:blank"])
+QTest.qWait(5000)
+print("平常的瀏覽器", proccap.my_browser(), proccap.root_pid("chrome.exe"), mine.pid, "專用", proc.pid, flush=True)
+assert proccap.my_browser() == "chrome.exe" and proccap.root_pid("chrome.exe") == mine.pid
+for k in psutil.Process(mine.pid).children(recursive=True) + [psutil.Process(mine.pid)]:
+    try:
+        k.kill()
+    except psutil.Error:
+        pass
 for k in [proc, *kids]:
     try:
         k.kill()

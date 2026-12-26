@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
 from . import glossary, hotkey, kspace, models, names, s2t, tabcap, transcript, webwin
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper
+from .proccap import BROWSERS
 from .overlay import FONTS, SubtitleWindow
 from .paths import APP_NAME, EXPORT_DIR, VERSION, BUILD, asset
 from .translate import Translator, lang_of
@@ -469,7 +470,7 @@ class Panel(QWidget):
         # ③ 語言
         g = QGroupBox("③ 影片語言")
         gl = QVBoxLayout(g)
-        src = QComboBox()
+        src = self.src = QComboBox()
         srcs = [("audio", "字幕來源：聽聲音（影片沒有字幕時用）"), ("screen", "字幕來源：讀畫面字幕（影片本身有字幕時用，最準）")]
         for k, t in srcs:
             src.addItem(t, k)
@@ -510,14 +511,17 @@ class Panel(QWidget):
         row2.addWidget(self.app_pick)
         row2.addWidget(QPushButton("重新整理", clicked=self.fill_apps))
         al.addLayout(row2)
+        al.addWidget(QPushButton("聽我平常的瀏覽器（不用登入）", clicked=self.listen_browser))
+        al.addWidget(hint("直接翻你現在開著的 Chrome／Edge，例如已經登入的 Discord 網頁。會聽到裡面所有分頁的聲音，"
+                          "其他分頁不要播聲音，或在分頁上按右鍵選「將網站設為靜音」。"))
         row3 = QHBoxLayout()
         self.url = QLineEdit()
         self.url.setPlaceholderText("貼上網址（留空＝YouTube）")
         self.url.returnPressed.connect(self.open_window)
         row3.addWidget(self.url, 1)
-        row3.addWidget(QPushButton("只翻這個網頁", clicked=self.open_window))
+        row3.addWidget(QPushButton("另開視窗翻", clicked=self.open_window))
         al.addLayout(row3)
-        al.addWidget(hint("會開一個專用視窗並自動開始字幕，只聽那個視窗，關掉就停止。第一次要在裡面重新登入網站，之後會記得。"))
+        al.addWidget(hint("另開獨立視窗，只聽那一頁，關掉就停止。它沒有你平常的登入，需要登入的網站第一次要重新登入。"))
         al.addWidget(hint("選「整台電腦」就是全部聲音都翻。選某個程式就只翻它的聲音（例如只翻 Chrome，不翻 Spotify 的音樂）。"
                           "清單是目前有開著聲音的程式，找不到就先讓它播放再按「重新整理」。"
                           "需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改回整台電腦。"
@@ -751,6 +755,21 @@ class Panel(QWidget):
         self.app_pick.setCurrentIndex(max(0, self.app_pick.findData(cur)))
         self.app_pick.blockSignals(False)
 
+    def listen_browser(self):
+        from .proccap import my_browser
+        name = my_browser()
+        if not name:
+            QMessageBox.information(self, APP_NAME, "沒有找到開著的瀏覽器，請先打開 Chrome 或 Edge。")
+            return
+        c = self.c
+        self.src.setCurrentIndex(0)
+        c.cfg.set("source", "audio")
+        c.cfg.set("only_proc", name)
+        self.fill_apps()
+        if c.alive:
+            c.stop()
+        QTimer.singleShot(300, c.start)
+
     def open_window(self):
         try:
             self.c.open_window(self.url.text())
@@ -851,7 +870,7 @@ class Panel(QWidget):
         c, a = self.c, self.c.asr
         out = []
         if c.running and a:
-            out.append("聲音：" + ("有收到" if a.level > 0.003 else "沒有（專用視窗沒放出聲音：在網頁按 F5 重新整理，或檢查網站的輸出裝置）" if c.win_mode else "沒有（播放看看；或來源選錯程式）"))
+            out.append("聲音：" + ("有收到" if a.level > 0.003 else "沒有（網頁沒放出聲音：在網頁按 F5 重新整理，或檢查網站的輸出裝置）" if c.win_mode or (c.cfg["only_proc"] or "") in BROWSERS else "沒有（播放看看；或來源選錯程式）"))
             out.append(f"已辨識 {a.count} 句")
             if self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
                 out.append("韓文高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))

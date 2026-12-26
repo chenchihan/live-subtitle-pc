@@ -28,10 +28,33 @@ def audio_apps():
     return sorted(names, key=str.lower)
 
 
+BROWSERS = ("chrome.exe", "msedge.exe", "brave.exe", "whale.exe", "opera.exe", "vivaldi.exe", "firefox.exe")
+
+
+def _ours(p) -> bool:
+    """是不是本程式開的專用視窗（和平常的瀏覽器同名，要分開）"""
+    from .paths import DATA_DIR
+    try:
+        return any(str(DATA_DIR).lower() in a.lower() for a in p.cmdline())
+    except Exception:
+        return False
+
+
+def my_browser():
+    """使用者平常的瀏覽器：優先選正在出聲的，沒有就選開著的"""
+    import psutil
+    sounding = [n.lower() for n in audio_apps()]
+    running = {(p.info["name"] or "").lower() for p in psutil.process_iter(["name"])
+               if (p.info["name"] or "").lower() in BROWSERS and not _ours(p)}
+    both = [b for b in BROWSERS if b in running and b in sounding]
+    return (both or [b for b in BROWSERS if b in running] or [None])[0]
+
+
 def root_pid(name):
     """找這個程式「最上層」的那個（瀏覽器會開很多同名子程式，選最上層才能錄到全部分頁）"""
     import psutil
     procs = [p for p in psutil.process_iter(["name", "ppid"]) if (p.info["name"] or "").lower() == name.lower()]
+    procs = [p for p in procs if not _ours(p)] or procs
     for p in procs:
         try:
             parent = psutil.Process(p.info["ppid"])
