@@ -59,7 +59,7 @@ class Voices:
     def __call__(self, x, learn=True, v=None):
         """learn=False：句子還沒講完，只認人、不記新的人"""
         sec = len(x) / 16000
-        if (self.ex is None and v is None) or sec < 0.5:
+        if (self.ex is None and v is None) or sec < 1.0:  # 太短的句子實測分不出是誰
             return None
         v = self.vec(x[:48000]) if v is None else v  # 最多聽 3 秒就夠認人，省 CPU
         with self.lock:
