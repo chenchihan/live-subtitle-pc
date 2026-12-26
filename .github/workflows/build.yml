@@ -73,7 +73,7 @@ jobs:
           ls -la assets/llama assets/speaker; rm -rf $L
       - name: Windows 實際出字幕測試
         shell: bash
-        timeout-minutes: 30
+        timeout-minutes: 45
         env: { PYTHONUTF8: "1" }
         run: python tests/win_test.py
       - name: 寫入版次

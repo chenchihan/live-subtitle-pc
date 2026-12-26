@@ -62,6 +62,8 @@ class Controller:
         self.alive = False        # 引擎已載入（暫停中也算）
         self.paused = False
         self.trans = None
+        self.tr_ready = threading.Event()  # 翻譯模型載入結束（成功或失敗）
+        self.tr_ready.set()
         self.cap = None
         self.asr = None
         self._gen = 0                  # 每次啟動／停止 +1，舊的背景啟動執行緒看到不同就自行收掉
@@ -174,10 +176,8 @@ class Controller:
         def boot():
             try:
                 if self.trans is None and not (self.cfg["lang"] == "nan" and source != "screen"):
-                    self.b.notice.emit("載入翻譯模型中…")
-                    t = Translator()
-                    t.load(threads=cfg_threads(self.cfg, 4))
-                    self.trans = t
+                    self.tr_ready.clear()
+                    threading.Thread(target=self._load_trans, daemon=True).start()  # 和辨識模型同時載入，早點出字幕
                 if not current():
                     return
                 if source == "screen":
@@ -276,6 +276,17 @@ class Controller:
         self.latest_live = None
         self.tq.put(("final", text, tag, dur))
 
+    def _load_trans(self):
+        try:
+            self.b.notice.emit("載入翻譯模型中…")
+            t = Translator()
+            t.load(threads=cfg_threads(self.cfg, 4))
+            self.trans = t
+        except Exception as e:
+            self.b.notice.emit(f"翻譯模型載入失敗：{e}")
+        finally:
+            self.tr_ready.set()
+
     @staticmethod
     def _nllb(tr, text, lang, terms):
         from .llm import clean
@@ -284,6 +295,7 @@ class Controller:
     def _translate_worker(self):
         while True:
             job = self.tq.get()
+            self.tr_ready.wait(180)  # 翻譯模型還在載入：先排隊，載好再翻，不要漏句
             try:
                 if job[0] == "live":
                     lv = self.latest_live

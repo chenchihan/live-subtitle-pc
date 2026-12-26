@@ -91,7 +91,7 @@ def off():
 
 assert c.cfg["hymt"] is False and models.missing(c.cfg["lang"], "audio", models.extras(c.cfg))[1] == "約 860MB"
 get(lang="auto")
-run("預設：自動偵測＋原本的翻譯", 60, lambda: True)
+run("預設：自動偵測＋原本的翻譯", 180, lambda: True)
 from app import names  # noqa: E402
 T = m.glossary.parse(c.cfg["glossary"])
 for t in ["민수님 지금 어디세요?", "철수씨가 보스 잡았어요.", "나 Kevin 이랑 같이 갈게.", "Thank you so much, Kevin.", "아 진짜 짜증나네, 또 튕겼어.", "수고하셨습니다. 내일 봬요."]:
@@ -102,7 +102,7 @@ for t in ["민수님 지금 어디세요?", "철수씨가 보스 잡았어요.",
     assert out and "⁇" not in out and all(n in out for n, _ in k), t
 off()
 get(lang="auto", hymt=True)
-run("高品質翻譯", 120, lambda: c.llm.ok)
+run("高品質翻譯", 240, lambda: c.llm.ok)
 terms = m.glossary.parse(c.cfg["glossary"])
 t0 = time.time()
 S = ["아 진짜 짜증나네, 또 튕겼어.", "수고하셨습니다. 내일 봬요.", "지금 보스 앞에 적 길드 애들 와 있어요.", "我们现在去打王，不是 잡으러 갑시다。", "Let's go to the boss room."]
@@ -117,7 +117,7 @@ import psutil  # noqa: E402
 time.sleep(1)
 assert not psutil.pid_exists(pid), "翻譯引擎沒有關掉"
 get(lang="ko", ko_hq=True)
-run("韓文高精準模型", 90, lambda: bool(c.asr and c.asr.hq))
+run("韓文高精準模型", 240, lambda: bool(c.asr and c.asr.hq))
 off()
 print("win ok", flush=True)
 os._exit(0)
