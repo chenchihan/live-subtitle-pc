@@ -107,6 +107,9 @@ for t in ["민수님 지금 어디세요?", "민수야 빨리 텔 타고 와.", 
 print(f"人名保留 {kept}/{total}", flush=True)
 assert kept * 2 >= total
 off()
+if not os.environ.get("FULL_TEST"):
+    print("win ok（略過選用模型）", flush=True)
+    os._exit(0)
 get(lang="auto", hymt=True)
 run("高品質翻譯", 240, lambda: c.llm.ok)
 terms = m.glossary.parse(c.cfg["glossary"])

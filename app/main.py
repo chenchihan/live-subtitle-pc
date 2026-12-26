@@ -9,7 +9,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
-                               QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider, QTabWidget,
+                               QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider, QStyle, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from . import glossary, hotkey, kspace, models, names, s2t, tabcap, transcript
@@ -394,6 +394,7 @@ class Panel(QWidget):
         """)
         outer = QVBoxLayout(self)
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QWidget()
         v = QVBoxLayout(body)
         scroll.setWidget(body)
@@ -518,10 +519,11 @@ class Panel(QWidget):
         gem_box.setVisible(cfg["gemini_tr"])
         gem.toggled.connect(lambda x: (cfg.set("gemini_tr", x), gem_box.setVisible(x)))
         gl.addWidget(QPushButton("自訂詞庫（固定人名、王名、遊戲用語的翻法）", clicked=self.edit_glossary))
-        hq = QCheckBox("韓文高精準辨識（選「韓文」時有效，很吃 CPU，多數情況不需要）", checked=cfg["ko_hq"])
-        mt = QCheckBox("改用 Hy-MT2 翻譯（選用：語意較準，要下載約 1.1GB、多用約 2GB 記憶體）", checked=cfg["hymt"])
+        hq = QCheckBox("韓文高精準辨識（很吃 CPU，通常不需要）", checked=cfg["ko_hq"])
+        mt = QCheckBox("改用 Hy-MT2 翻譯（較準，需下載 1.1GB）", checked=cfg["hymt"])
         mt.toggled.connect(lambda x: (self.set_restart("hymt", x), self.refresh_model()))
         gl.addWidget(mt)
+        gl.addWidget(hint("Hy-MT2 語意比原本的準，但會多用約 2GB 記憶體，每句約慢 1～2 秒。"))
         spk = QCheckBox("不同人接著講話時自動拆句", checked=cfg["split_spk"])
         spk.toggled.connect(lambda x: self.set_restart("split_spk", x))
         gl.addWidget(spk)
@@ -529,7 +531,7 @@ class Panel(QWidget):
         gl.addWidget(hq)
         gl.addWidget(gem)
         gl.addWidget(gem_box)
-        gl.addWidget(hint("想更準的小技巧：① 知道影片是什麼語言就直接選，不要用自動偵測；"
+        gl.addWidget(hint("想更準的小技巧：① 中英日韓用「自動偵測」就好，其他語言才需要自己選；"
                           "② 影片有 CC 字幕時改用「讀畫面字幕」；③ 打開 Gemini 輔助翻譯。"))
         self.lang_note()
         v.addWidget(g)
@@ -616,6 +618,11 @@ class Panel(QWidget):
         v.addWidget(g)
         v.addStretch(1)
 
+        # 不同電腦的字型、縮放比例不一樣：視窗至少要放得下最寬的一行，右邊才不會被切掉
+        for w in body.findChildren(QComboBox):
+            w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            w.setMinimumContentsLength(12)
+        self._body, self._outer = body, outer
         self._nowheel = NoWheel(self)
         for w in body.findChildren(QComboBox) + body.findChildren(QSlider):
             w.installEventFilter(self._nowheel)
@@ -642,6 +649,13 @@ class Panel(QWidget):
         self.refresh()
         self.refresh_model()
         self.reload_list()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        m = self._outer.contentsMargins()
+        need = self._body.minimumSizeHint().width() + self.style().pixelMetric(QStyle.PM_ScrollBarExtent) + m.left() + m.right() + 4
+        room = self.screen().availableGeometry().width() - 40
+        self.setMinimumWidth(min(need, room))
 
     def slider(self, label, key, lo, hi, unit):
         row = QHBoxLayout()

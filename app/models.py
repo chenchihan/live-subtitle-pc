@@ -257,7 +257,7 @@ class Downloader:
             ok = set(range(have // CHUNK))
         length = lambda i: min(CHUNK, size - i * CHUNK)
         base, lock, no_range = self.done, threading.Lock(), threading.Event()
-        errors = []
+        errors, flying = [], {}
         with open(part, "r+b" if part.exists() else "w+b") as out:
             # 先寫進度檔再放大檔案：檔案大小等於完整大小時，一定要靠 .map 判斷哪些段真的完成
             mp.write_text(" ".join(map(str, sorted(ok))))
@@ -275,7 +275,14 @@ class Downloader:
                             if r.status != 206:
                                 no_range.set()
                                 return
-                            data = r.read()
+                            data = bytearray()
+                            while len(data) < ln:
+                                b = r.read(min(256 * 1024, ln - len(data)))
+                                if not b:
+                                    break
+                                data += b
+                                flying[i] = len(data)  # 還沒抓完的段也算進度
+                                self.done = base + sum(map(length, list(ok))) + sum(list(flying.values()))
                         if len(data) != ln:
                             raise OSError("連線中斷")
                         with lock:
@@ -283,10 +290,12 @@ class Downloader:
                             out.write(data)
                             out.flush()
                             ok.add(i)
+                            flying.pop(i, None)
                             mp.write_text(" ".join(map(str, sorted(ok))))
-                            self.done = base + sum(map(length, ok))
+                            self.done = base + sum(map(length, ok)) + sum(list(flying.values()))
                         return
                     except Exception as e:
+                        flying.pop(i, None)
                         if attempt == 3:
                             errors.append(e)
                         time.sleep(1 + attempt)
