@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-faulthandler.dump_traceback_later(100, repeat=True)  # 卡住時印出每個執行緒停在哪
+faulthandler.dump_traceback_later(400, repeat=True)  # 卡住時印出每個執行緒停在哪
 print("開始", flush=True)
 os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -64,7 +64,7 @@ def get(**kw):
     c.cfg.update(live_mode="smooth", **kw)
     c.downloader.start()
     t0 = time.time()
-    while c.downloader.running and time.time() - t0 < 300:
+    while c.downloader.running and time.time() - t0 < 600:
         QTest.qWait(500)
     print("下載", kw, f"{time.time() - t0:.0f}s", c.downloader.done, c.downloader.current, c.downloader.error, flush=True)
     assert not c.downloader.running

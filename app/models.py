@@ -4,6 +4,7 @@ import hashlib
 import re
 import shutil
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -242,6 +243,66 @@ class Downloader:
                 last = e
         raise last or Exception("無法連線")
 
+    def _fetch_parallel(self, url, part: Path, size: int, have: int) -> bool:
+        """大檔分段、多條連線一起抓（單線有時只有每秒幾百 KB）。完成的段記在 .map，中斷後可接續。
+        伺服器不支援分段就回 False，改用單線"""
+        from concurrent.futures import ThreadPoolExecutor
+        mp = part.with_name(part.name + ".map")
+        n = -(-size // CHUNK)
+        try:
+            ok = {int(x) for x in mp.read_text().split()} if have == size else set()
+        except (OSError, ValueError):
+            ok = set()
+        if have and not ok and have < size:  # 舊版單線抓到一半的檔案：前面完整的段可以沿用
+            ok = set(range(have // CHUNK))
+        length = lambda i: min(CHUNK, size - i * CHUNK)
+        base, lock, no_range = self.done, threading.Lock(), threading.Event()
+        errors = []
+        with open(part, "r+b" if part.exists() else "w+b") as out:
+            # 先寫進度檔再放大檔案：檔案大小等於完整大小時，一定要靠 .map 判斷哪些段真的完成
+            mp.write_text(" ".join(map(str, sorted(ok))))
+            out.truncate(size)
+            self.done = base + sum(map(length, ok))
+
+            def get(i):
+                for attempt in range(4):
+                    if no_range.is_set() or errors:
+                        return
+                    try:
+                        a, ln = i * CHUNK, length(i)
+                        req = urllib.request.Request(url, headers={"Range": f"bytes={a}-{a + ln - 1}"})
+                        with urllib.request.urlopen(req, timeout=30) as r:
+                            if r.status != 206:
+                                no_range.set()
+                                return
+                            data = r.read()
+                        if len(data) != ln:
+                            raise OSError("連線中斷")
+                        with lock:
+                            out.seek(a)
+                            out.write(data)
+                            out.flush()
+                            ok.add(i)
+                            mp.write_text(" ".join(map(str, sorted(ok))))
+                            self.done = base + sum(map(length, ok))
+                        return
+                    except Exception as e:
+                        if attempt == 3:
+                            errors.append(e)
+                        time.sleep(1 + attempt)
+
+            with ThreadPoolExecutor(CONNS) as ex:
+                list(ex.map(get, [i for i in range(n) if i not in ok]))
+        if no_range.is_set():
+            self.done = base
+            part.unlink(missing_ok=True)
+            mp.unlink(missing_ok=True)
+            return False
+        if errors:
+            raise errors[0]
+        mp.unlink(missing_ok=True)
+        return True
+
     def _fetch_one(self, url, dest: Path, size: int, sha: str):
         part = dest.with_name(dest.name + ".part")
         have = part.stat().st_size if part.exists() else 0
@@ -249,7 +310,12 @@ class Downloader:
             part.unlink()
             have = 0
         base = self.done
-        if size and have == size:  # 上次其實已下載完
+        if size and have == size and not part.with_name(part.name + ".map").exists():  # 上次其實已下載完
+            self._verify(part, size, sha)
+            part.replace(dest)
+            self.done = base + size
+            return
+        if size > 2 * CHUNK and self._fetch_parallel(url, part, size, have):
             self._verify(part, size, sha)
             part.replace(dest)
             self.done = base + size
@@ -284,6 +350,10 @@ class Downloader:
         self._verify(part, size, sha)
         part.replace(dest)
         self.done = base + dest.stat().st_size
+
+
+CHUNK = 8 * 1_048_576
+CONNS = 8
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
