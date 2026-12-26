@@ -84,6 +84,8 @@ class Config(dict):
             self.update(data)
         except Exception:
             pass
+        if self["only_proc"] == "tab:":  # 舊版的「瀏覽器單一分頁」選項：現在改由分頁上的圖示自動切換
+            self["only_proc"] = ""
         from . import glossary
         if self["glossary_ver"] < glossary.GAME_VER:
             self["glossary"] = glossary.with_game_terms(self["glossary"])

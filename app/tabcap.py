@@ -15,7 +15,16 @@ import numpy as np
 from .paths import DATA_DIR, asset
 
 PORT = 47632
-TAB = "tab:"  # 設定 only_proc 用這個值代表「瀏覽器單一分頁」
+GRACE = 3.0  # 換分頁時會先斷線再連上，等這麼久沒連回來才算停止
+
+
+def refresh_extension():
+    """裝過的人：開程式時順便把擴充功能更新成目前版本"""
+    try:
+        if (DATA_DIR / "browser-ext").exists():
+            export_extension()
+    except OSError:
+        pass
 
 
 def export_extension() -> Path:
@@ -25,54 +34,51 @@ def export_extension() -> Path:
     return dest
 
 
-class TabCapture:
-    def __init__(self, on_chunk, on_notice=None, port=PORT):
-        self.on_chunk = on_chunk
-        self.on_notice = on_notice or (lambda m: None)
+class TabServer:
+    """程式開著就一直等：在分頁按「字」圖示 → on_begin(標題)；停止或關掉分頁 → on_end()"""
+
+    def __init__(self, on_chunk, on_begin, on_end, port=PORT):
+        self.on_chunk, self.on_begin, self.on_end = on_chunk, on_begin, on_end
         self.port = port
-        self.running = False
-        self.server = None
         self._active = None  # 最新的連線；換分頁時舊的就不再收
+        self._began = False
+        self._lock = threading.Lock()
 
     def start(self):
-        self.running = True
         threading.Thread(target=self._run, daemon=True, name="tabcap").start()
-
-    def stop(self):
-        self.running = False
-        if self.server:
-            self.server.shutdown()
 
     def _run(self):
         from websockets.sync.server import serve
-        warned = False
-        while self.running:
+        while True:
             try:
                 with serve(self._client, "127.0.0.1", self.port, compression=None, max_size=1 << 20,
                            origins=[re.compile(r"chrome-extension://[a-p]{32}")]) as srv:
-                    self.server = srv
-                    if not self.running:
-                        return
-                    self.on_notice("等待分頁：到要翻譯的分頁，按一下瀏覽器右上角的「字」圖示")
                     srv.serve_forever()
-                return
-            except OSError as e:  # 剛重新啟動時，舊的可能還沒放開連接埠
-                if not warned:
-                    warned = True
-                    self.on_notice(f"分頁連線準備中…（{e}）")
-                time.sleep(1)
+            except OSError:  # 連接埠被占用（例如舊版程式還開著）：晚點再試
+                pass
+            time.sleep(3)
 
     def _client(self, ws):
-        self._active = ws
+        with self._lock:
+            self._active = ws
         try:
             for msg in ws:
-                if not self.running or self._active is not ws:
-                    break
+                if self._active is not ws:
+                    return
                 if isinstance(msg, str):
                     title = str(json.loads(msg).get("title", ""))[:40]
-                    self.on_notice(f"正在聽分頁：{title}")
+                    self._began = True
+                    self.on_begin(title)
                 else:
-                    x = np.frombuffer(msg[: len(msg) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768
-                    self.on_chunk(x)
+                    self.on_chunk(np.frombuffer(msg[: len(msg) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768)
         except Exception:
             pass  # 斷線：擴充功能會自己重連
+        finally:
+            threading.Timer(GRACE, self._gone, args=(ws,)).start()
+
+    def _gone(self, ws):
+        with self._lock:
+            if self._active is not ws or not self._began:
+                return
+            self._active, self._began = None, False
+        self.on_end()

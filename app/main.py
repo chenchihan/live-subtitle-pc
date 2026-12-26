@@ -31,6 +31,8 @@ class Bridge(QObject):
     notice = Signal(str)
     toggle = Signal()
     state = Signal()
+    tab_on = Signal(str)
+    tab_off = Signal()
 
 
 class Controller:
@@ -62,11 +64,52 @@ class Controller:
         self.downloader = models.Downloader(self.cfg)
         self.screen = None
         self._own = None  # 自己字幕的範圍（比例），給讀畫面排除
+        # 在瀏覽器分頁按「字」→ 自動開字幕、只聽那一頁；再按一次 → 回到原本的狀態
+        self.tab_mode = False
+        self.tab_title = ""
+        self._before_tab = False       # 按之前字幕是不是本來就開著
+        self.b.tab_on.connect(self._tab_on)
+        self.b.tab_off.connect(self._tab_off)
+        tabcap.refresh_extension()
+        self.tab = tabcap.TabServer(self._tab_feed, self.b.tab_on.emit, self.b.tab_off.emit)
+        self.tab.start()
         self.own_timer = QTimer(interval=300, timeout=self._update_own)
         self.own_timer.start()
         threading.Thread(target=self._translate_worker, daemon=True).start()
         if self.cfg["hotkey"]:
             hotkey.start(lambda: self.b.toggle.emit())
+
+    # ---------- 瀏覽器單一分頁 ----------
+    def _tab_feed(self, x):
+        asr = self.asr
+        if self.tab_mode and asr:
+            asr.feed(x)
+
+    def _tab_on(self, title):
+        self.tab_title = title
+        if self.tab_mode and self.alive:  # 只是換分頁：引擎不用重開
+            if self.paused:
+                self.resume()
+            self.sub.notice(f"正在聽分頁：{title}")
+            self.b.state.emit()
+            return
+        self._before_tab = self.running
+        if self.alive:
+            self.stop()
+        self.tab_mode = True
+        self.start()
+        if not self.alive:  # 模型還沒下載
+            self.tab_mode = False
+
+    def _tab_off(self):
+        if not self.tab_mode:
+            return
+        self.stop()
+        if self._before_tab:
+            self.start()
+
+    def source(self):
+        return "audio" if self.tab_mode else self.cfg["source"]
 
     # ---------- 開關 ----------
     def toggle(self):
@@ -78,9 +121,9 @@ class Controller:
             self.start()
 
     def start(self):
-        if not models.all_ready(self.cfg["lang"], self.cfg["source"], self.cfg["ko_hq"]):
+        if not models.all_ready(self.cfg["lang"], self.source(), self.cfg["ko_hq"]):
             self.panel.show_normal()
-            name, size = models.missing(self.cfg["lang"], self.cfg["source"], self.cfg["ko_hq"])
+            name, size = models.missing(self.cfg["lang"], self.source(), self.cfg["ko_hq"])
             msg = f"請先在 ② 按「下載{name}」（{size}），下載完成後就能開字幕。"
             QMessageBox.information(self.panel, APP_NAME, msg)
             return
@@ -93,6 +136,8 @@ class Controller:
         with self._lock:
             self._gen += 1
             gen = self._gen
+
+        source, tab_mode = self.source(), self.tab_mode
 
         def current():
             return gen == self._gen
@@ -111,14 +156,14 @@ class Controller:
 
         def boot():
             try:
-                if self.trans is None and not (self.cfg["lang"] == "nan" and self.cfg["source"] != "screen"):
+                if self.trans is None and not (self.cfg["lang"] == "nan" and source != "screen"):
                     self.b.notice.emit("載入翻譯模型中…")
                     t = Translator()
                     t.load(threads=cfg_threads(self.cfg, 4))
                     self.trans = t
                 if not current():
                     return
-                if self.cfg["source"] == "screen":
+                if source == "screen":
                     from .screen import ScreenReader
                     scr = ScreenReader(self.cfg, lambda t: self._on_final(t, "", 0.0),
                                        self.b.notice.emit, lambda: self._own)
@@ -130,9 +175,9 @@ class Controller:
                     if not adopt("asr", asr):
                         return
                     asr.start()
-                    if self.cfg.get("only_proc") == tabcap.TAB:
-                        cap = tabcap.TabCapture(asr.feed, self.b.notice.emit)
-                    elif self.cfg.get("only_proc"):
+                    if tab_mode:
+                        return  # 聲音由分頁送進來（finally 會更新畫面）
+                    if self.cfg.get("only_proc"):
                         from .proccap import ProcessCapture
                         cap = ProcessCapture(self.cfg["only_proc"], asr.feed, self.b.notice.emit)
                     else:
@@ -141,7 +186,8 @@ class Controller:
                         cap.start()
             except Exception as e:
                 self.b.notice.emit(f"啟動失敗：{e}")
-            self.b.state.emit()
+            finally:
+                self.b.state.emit()
 
         threading.Thread(target=boot, daemon=True).start()
         self.b.state.emit()
@@ -177,9 +223,19 @@ class Controller:
                 except Exception:
                     pass
         self.running = self.alive = self.paused = False
+        self.tab_mode = False
         self.log.end()
         self.sub.hide()
         self.b.state.emit()
+
+    def restart(self):
+        tab = self.tab_mode
+        self.stop()
+
+        def go():
+            self.tab_mode = tab
+            self.start()
+        QTimer.singleShot(300, go)
 
     def _update_own(self):
         from PySide6.QtGui import QGuiApplication
@@ -289,7 +345,7 @@ class Panel(QWidget):
         # ① 開始
         g = QGroupBox("① 開始")
         gl = QVBoxLayout(g)
-        self.status = QLabel()
+        self.status = QLabel(wordWrap=True)
         self.btn = QPushButton(objectName="main", clicked=c.toggle)
         self.stop_btn = QPushButton("完全停止（釋放記憶體）", clicked=c.stop)
         gl.addWidget(self.status)
@@ -360,7 +416,7 @@ class Panel(QWidget):
         al.addWidget(hint("選「整台電腦」就是全部聲音都翻。選某個程式就只翻它的聲音（例如只翻 Chrome，不翻 Spotify 的音樂）。"
                           "清單是目前有開著聲音的程式，找不到就先讓它播放再按「重新整理」。"
                           "需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改回整台電腦。"
-                          "只想翻瀏覽器的某一個分頁：先裝擴充功能，再選「瀏覽器單一分頁」。"))
+                          "只想翻瀏覽器的某一個分頁：裝好擴充功能後，直接在那個分頁按「字」圖示，字幕會自動開始，這裡不用改。"))
         self.app_pick.activated.connect(
             lambda i: i >= 0 and self.set_restart("only_proc", self.app_pick.itemData(i) or ""))
         self.app_pick.completer().activated[str].connect(self._app_from_text)
@@ -533,14 +589,12 @@ class Panel(QWidget):
         apply_priority(self.c.cfg)
         self.c.trans = None  # 翻譯模型要用新的執行緒數重新載入
         if self.c.alive:
-            self.c.stop()
-            QTimer.singleShot(300, self.c.start)
+            self.c.restart()
 
     def set_restart(self, k, v):
         self.c.cfg.set(k, v)
         if self.c.alive:
-            self.c.stop()
-            QTimer.singleShot(300, self.c.start)
+            self.c.restart()
 
     def _app_from_text(self, text):
         text = text.strip()
@@ -560,9 +614,8 @@ class Panel(QWidget):
         self.app_pick.blockSignals(True)
         self.app_pick.clear()
         self.app_pick.addItem("要聽的聲音：整台電腦（全部）", "")
-        self.app_pick.addItem("只聽：瀏覽器單一分頁", tabcap.TAB)
         names = audio_apps()
-        if cur and cur != tabcap.TAB and cur not in names:
+        if cur and cur not in names:
             names.insert(0, cur)
         for n in names:
             self.app_pick.addItem(f"只聽：{n}", n)
@@ -583,8 +636,8 @@ class Panel(QWidget):
             "3. 按「載入未封裝項目」，在資料夾欄位貼上路徑（已經幫你複製好）：\n"
             f"{path}\n"
             "4. 按瀏覽器右上角的拼圖圖示，把「字」釘選出來\n\n"
-            "使用：這裡選「只聽：瀏覽器單一分頁」並開啟字幕，再到要翻的分頁按一下「字」圖示。"
-            "圖示出現綠色 ON 就是正在聽；再按一次停止，在別的分頁按就會換過去。"))
+            "使用：只要這個程式開著，到要翻的分頁按一下「字」，字幕就會自動開始，只聽那一頁。"
+            "再按一次停止，在別的分頁按就會換過去。"))
 
     def edit_glossary(self):
         cfg = self.c.cfg
@@ -675,7 +728,8 @@ class Panel(QWidget):
     def refresh(self):
         c = self.c
         if c.running:
-            self.status.setText(f"● 字幕執行中（{LANG_LABEL[c.cfg['lang']]} → 繁中）")
+            where = f"，只聽分頁：{c.tab_title}" if c.tab_mode else ""
+            self.status.setText(f"● 字幕執行中（{LANG_LABEL[c.cfg['lang']]} → 繁中{where}）")
             self.btn.setText("暫停字幕（Ctrl+Alt+Z）")
         elif c.alive:
             self.status.setText("● 字幕暫停中")
