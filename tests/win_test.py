@@ -110,6 +110,9 @@ off()
 get(lang="ko")
 run("選韓文（Discord 建議）", 180, lambda: True)
 off()
+from app import phrases  # noqa: E402
+assert phrases.whole("수고하셨습니다. 내일 봬요.") == "辛苦了，明天見"
+print("翻譯 常用句＋模型", c._nllb(c.trans, "강화하다가 터졌어. 망했다.", "ko", T), flush=True)
 # 專用視窗：真的開瀏覽器，確認是獨立程式、關掉後字幕會停
 from app import proccap, webwin  # noqa: E402
 import psutil  # noqa: E402

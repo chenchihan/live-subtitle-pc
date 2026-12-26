@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider, QStyle, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import glossary, hotkey, kspace, models, names, s2t, tabcap, transcript, webwin
+from . import glossary, hotkey, kspace, models, names, phrases, s2t, tabcap, transcript, webwin
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .proccap import BROWSERS
@@ -325,7 +325,11 @@ class Controller:
     @staticmethod
     def _nllb(tr, text, lang, terms):
         from .llm import clean
-        return (clean(tr.translate(text, lang, terms), [b for _, b in terms]) or "") if tr else ""
+        if not tr:
+            return ""
+        run = lambda t: tr.translate(t, lang, terms)
+        zh = phrases.splice(text, run) if lang == "ko" else run(text)
+        return clean(zh, [b for _, b in terms]) or ""
 
     def _translate_worker(self):
         while True:
@@ -344,6 +348,8 @@ class Controller:
                         text = kspace.fix(text, terms)
                     terms = names.keep_terms(text, lang) + terms
                     one = names.single(text, lang, terms) if lang != "zh" else None
+                    if one is None and lang == "ko":
+                        one = phrases.whole(text)  # 常用句：直接用內建的正確翻譯
                     if lang == "zh":
                         zh = s2t.convert(text)
                     elif one:
@@ -369,6 +375,8 @@ class Controller:
                         text = kspace.fix(text, terms)
                     terms = names.keep_terms(text, lang) + terms
                     one = names.single(text, lang, terms) if lang != "zh" else None
+                    if one is None and lang == "ko":
+                        one = phrases.whole(text)  # 常用句：直接用內建的正確翻譯
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
                     from .llm import clean
                     zh = one or (self.gem.translate(text, lang) if lang != "zh" else None)
@@ -560,7 +568,7 @@ class Panel(QWidget):
         gb.addWidget(key)
         gb.addWidget(mdl)
         gb.addWidget(hint("辨識照樣在電腦上做，只把辨識好的「一句文字」送給 Gemini 翻譯，不送聲音、額度很省。"
-                          "講到一半的字幕先用電腦翻譯，整句講完再換成 Gemini 的版本；額度用完或沒網路時自動改回電腦翻譯。"))
+                          "講到一半的字幕先用電腦翻譯，整句講完再換成 Gemini 的版本；常用句和重複的句子不會送出。額度用完會自動換 Gemma 4（同一把金鑰），再不行才用電腦翻譯。免費版送出的文字，Google 可能用來改進產品。"))
         gem_box.setVisible(cfg["gemini_tr"])
         gem.toggled.connect(lambda x: (cfg.set("gemini_tr", x), gem_box.setVisible(x)))
         gl.addWidget(QPushButton("自訂詞庫（固定人名、王名、遊戲用語的翻法）", clicked=self.edit_glossary))
@@ -568,7 +576,7 @@ class Panel(QWidget):
         mt = QCheckBox("改用 Hy-MT2 翻譯（較準，需下載 1.1GB）", checked=cfg["hymt"])
         mt.toggled.connect(lambda x: (self.set_restart("hymt", x), self.refresh_model()))
         gl.addWidget(mt)
-        gl.addWidget(hint("Hy-MT2 語意比原本的準，但會多用約 2GB 記憶體，每句約慢 1～2 秒。"))
+        gl.addWidget(hint("Gemini 額度用完時由它接手，語意最接近 Gemini。會多用約 2GB 記憶體，每句約慢 1～2 秒。"))
         spk = QCheckBox("不同人接著講話時自動拆句", checked=cfg["split_spk"])
         spk.toggled.connect(lambda x: self.set_restart("split_spk", x))
         gl.addWidget(spk)
@@ -876,6 +884,8 @@ class Panel(QWidget):
                 out.append("韓文高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
         if c.running and c.cfg["hymt"] and c.cfg["lang"] not in ("zh", "yue", "nan"):
             out.append("高品質翻譯：" + ("使用中" if c.llm.ok else "載入中" if models.ready("hymt") and not c.llm.failed else "還沒下載，先用一般翻譯" if not models.ready("hymt") else "無法使用"))
+        if c.running and c.gem.enabled():
+            out.append("Gemini：" + c.gem.status())
         if c.last_notice:
             out.append("訊息：" + c.last_notice)
         self.diag.setText("｜".join(out))
