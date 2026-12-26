@@ -16,7 +16,7 @@ from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .proccap import BROWSERS
 from .overlay import FONTS, SubtitleWindow
-from .paths import APP_NAME, EXPORT_DIR, VERSION, BUILD, asset
+from .paths import DATA_DIR, APP_NAME, EXPORT_DIR, VERSION, BUILD, asset
 from .translate import Translator, lang_of
 from .config import threads as cfg_threads, apply_priority
 

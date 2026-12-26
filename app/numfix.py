@@ -40,7 +40,7 @@ _GO = r"(?:가|가요|가자|갑시다|가세요|가주세요|가 주세요|갈�
 _COME = r"(?:와|와요|오세요|와주세요|와 주세요)"
 _MEET = r"(?:모여|모여요|모이세요|모입시다|집결|집합|합류|합류하세요)"
 _KO = re.compile(rf"(\d{{1,2}})(?:시(\s?(?:방향|쪽))?|(?=(?:으로|로)\s*{_GO}$))(?:으로|로|에|에서)?\s*(?:({_GO})|({_COME})|({_MEET})|(적|적 있어|적 있어요|적 와요|적 와|적 온다|적 옵니다))?")
-_ENP = re.compile(rf"(?:(let'?s go|go|move|run|head)(?: to)?\s+|(come|back)(?: to)?\s+|(enn?em(?:y|ies)) (?:at|on)\s+)?(\d{{1,2}})(\s*{_CLOCK})?(?:[\s,]*(?:now|go|please))*", re.I)
+_ENP = re.compile(rf"(?:(let'?s go|go|move|run|head)(?: to)?\s+|(come|back)(?: to)?\s+|(enn?em(?:y|ies)|boss)(?: is| are)? (?:at|on)\s+)?(\d{{1,2}})(\s*{_CLOCK})?(?:[\s,]*(?:now|go|please))*", re.I)
 
 
 def whole(text: str, lang: str):
@@ -56,7 +56,7 @@ def whole(text: str, lang: str):
         m = _ENP.fullmatch(t)
         if m and int(m[4]) <= 24 and (m[5] or m[1] or m[2] or m[3] or t.isdigit()):
             n = m[4] + ("點" if m[5] else "")
-            return (f"往{n}走" if m[1] else f"來{n}" if m[2] else f"{n}有敵人" if m[3] else n) + q
+            return (f"往{n}走" if m[1] else f"來{n}" if m[2] else (f"王在{n}" if m[3].lower() == "boss" else f"{n}有敵人") if m[3] else n) + q
     return None
 
 
