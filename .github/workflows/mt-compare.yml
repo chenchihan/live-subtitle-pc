@@ -14,11 +14,4 @@ jobs:
           pip install -q ctranslate2 sentencepiece "numpy<2.3"
           M=~/LiveSubtitlePC/models/mt; mkdir -p $M
           for f in config.json shared_vocabulary.txt sentencepiece.bpe.model model.bin; do curl -fsSL -o $M/$f https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8/resolve/main/$f; done
-          mkdir -p /tmp/l && cd /tmp/l
-          gh release list -R ggml-org/llama.cpp -L 3
-          T=$(gh release list -R ggml-org/llama.cpp -L 1 --json tagName --jq '.[0].tagName')
-          gh release view $T -R ggml-org/llama.cpp --json assets --jq '.assets[]|"ASSET \(.name) \(.size)"' | grep -E "win|ubuntu-x64"
-          gh release download $T -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
-          for r in tencent/Hy-MT2-1.8B-GGUF tencent/HY-MT1.5-1.8B-GGUF unsloth/Hy-MT2-1.8B-GGUF; do curl -s "https://huggingface.co/api/models/$r/tree/main" | python -c "import sys,json;[print('HF','$r',x.get('path'),x.get('size')) for x in json.load(sys.stdin)]" || true; done
-          curl -fsSL -o LIC https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/LICENSE.txt && head -c 1500 LIC | sed 's/^/LIC /' || true
-          cd $GITHUB_WORKSPACE && python tests/mt_compare.py
+          python tests/mt_compare.py
