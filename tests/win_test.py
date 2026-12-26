@@ -1,4 +1,5 @@
 """CI 用（Windows）：用正式的下載器抓模型，走一遍「啟動 → 收音 → 辨識 → 翻譯 → 字幕條」，確認真的會出字幕。"""
+import faulthandler
 import os
 import sys
 import tempfile
@@ -9,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+faulthandler.dump_traceback_later(100, repeat=True)  # 卡住時印出每個執行緒停在哪
+print("開始", flush=True)
 os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -16,6 +19,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from app import main as m, models  # noqa: E402
 
+print("載入完成", flush=True)
 wav = Path(os.environ["LOCALAPPDATA"]) / "ko.wav"
 urllib.request.urlretrieve("https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/test_wavs/ko.wav", wav)
 with wave.open(str(wav)) as w:
@@ -43,9 +47,11 @@ class Cap:  # CI 沒有音效裝置：用檔案代替喇叭
 
 m.LoopbackCapture = Cap
 m.QMessageBox.information = lambda *a: print("對話框", a[-1], flush=True)
+print("建立視窗", flush=True)
 app = QApplication([])
 c = m.Controller(app)
 p = m.Panel(c)
+print("視窗完成", flush=True)
 shown = []
 c.b.final.connect(lambda o, z, l: shown.append((o, z)))
 c.b.notice.connect(lambda t: print("notice", t, flush=True))
@@ -57,8 +63,11 @@ HANGUL = lambda t: any("\uac00" <= c <= "\ud7a3" for c in t)  # noqa: E731
 def get(**kw):
     c.cfg.update(live_mode="smooth", **kw)
     c.downloader.start()
-    while c.downloader.running:
+    t0 = time.time()
+    while c.downloader.running and time.time() - t0 < 300:
         QTest.qWait(500)
+    print("下載", kw, f"{time.time() - t0:.0f}s", c.downloader.done, c.downloader.current, c.downloader.error, flush=True)
+    assert not c.downloader.running
     assert not c.downloader.error, c.downloader.error
 
 
