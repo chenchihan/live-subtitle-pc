@@ -1,12 +1,12 @@
 """人名、暱稱、遊戲 ID 照原文顯示，不要硬翻；只有一個單字的句子直接顯示。"""
 import re
 
-from . import kspace
+from . import kspace, phrases
 
 # 後面接敬稱、但不是人名的詞
 _NOT_KO = set("형 누나 언니 오빠 선생 사장 손 고객 부모 어머 아버 할머 할아버 아드 따 하느 하나 스 회원 여러분 길드장 길드원 총군 "
               "힐러 탱커 딜러 팀장 대표 부장 과장 교수 기사 의사 간호사 작가 감독 선배 후배 유저 운영자 관리자 방장 파티장 혈맹원 맹주 군주 아저 아가 날 글 솜 말 모 마음".split())
-_KO = re.compile(r"(?<![가-힣])([가-힣]{2,4})(?=(?:님|씨)(?![가-힣]{3}))")
+_KO = re.compile(r"(?<![가-힣])([가-힣]{2,4})(?=(?:님|씨| 씨)(?![가-힣]{3}))")
 _JA = re.compile(r"([\u4e00-\u9fff\u30a1-\u30f6ー]{2,8})(?=(?:さん|くん|君|ちゃん|さま|様))")
 _NOT_JA = {"皆", "皆様", "お客", "客", "母", "父", "兄", "姉", "奥", "神"}
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9_'-]*[A-Za-z0-9]")
@@ -38,7 +38,7 @@ def keep_terms(text: str, lang: str):
     if lang == "ko":
         for m in _KO.finditer(text):  # 連敬稱一起換掉，翻譯模型比較不會弄丟
             if m[1] not in _NOT_KO and m[1] not in _KO_WORDS:
-                pairs.append((m[1] + text[m.end():m.end() + 1], m[1]))
+                pairs.append((m[1] + text[m.end():m.end() + (2 if text[m.end()] == " " else 1)], m[1]))
         pairs += kspace.called(text)
         # 韓文句裡的英文：像名字或 ID 才保留，一般單字（boss、raid、okay）照常翻成中文
         out += [n for n in _LATIN.findall(text) if len(n) >= 3 and n[0].isupper() and n.lower() not in _COMMON]
@@ -68,6 +68,9 @@ def single(text: str, lang: str, terms):
     if lang == "ko":
         if w in _KO_WORDS:
             return _KO_WORDS[w]
+        zh = phrases.whole(text)  # 「땡큐」「노노」：不要當成人名照抄
+        if zh:
+            return zh
         if re.fullmatch(r"[가-힣]{2,4}", w) and not _KO_END.search(w):
             return w  # 多半是名字
     return None
