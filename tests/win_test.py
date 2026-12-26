@@ -173,6 +173,22 @@ steps, t0 = [], time.time()
 out = c.llm.translate("거기 통제 중이라서 들어가면 죽어요, 조심하세요.", "ko", terms, lambda z: steps.append((round(time.time() - t0, 2), z)))
 print("翻譯 邊翻邊顯示", steps[:3], "…", len(steps), "→", out, f"{time.time() - t0:.2f}s", flush=True)
 assert len(steps) >= 2
+# 日文＋遊戲模式：講到一半就先有字；整句講完時要馬上讓路
+old = c.cfg["lang"], c.cfg["eco"]
+c.cfg.update(lang="ja", eco=True)
+seen = []
+c.b.live.connect(lambda o, z, w: seen.append(("半句", round(time.time() - t0, 2), z)))
+c.b.final.connect(lambda o, z, s, w: seen.append(("整句", round(time.time() - t0, 2), z)))
+for half_, full in [("味方が全滅したから", "味方が全滅したから一回戻ろう。"), ("お前が先に突っ込むから", "お前が先に突っ込むからみんな死んだじゃん。"), ("だから言ったじゃん", "だから言ったじゃん、そっちは罠だって。")]:
+    for wait in (1500, 50):
+        c._live_llm = 0
+        seen.clear(); t0 = time.time()
+        c._on_live(half_, "<|ja|>"); QTest.qWait(wait)
+        t1 = time.time() - t0; c._on_final(full, "<|ja|>", 3.0); QTest.qWait(3000)
+        end = [x for x in seen if x[0] == "整句"]
+        print("翻譯 日文", "講完時間", round(t1, 2), "先出", [x for x in seen if x[1] < t1], "整句", end, flush=True)
+        assert end and end[-1][1] - t1 < 3
+c.cfg.update(lang=old[0], eco=old[1])
 pid = c.llm.proc.pid
 off()
 import psutil  # noqa: E402

@@ -3,6 +3,7 @@ import os
 import queue
 import sys
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
@@ -329,6 +330,8 @@ class Controller:
         zh = phrases.splice(text, run, lang) if lang in ("ko", "ja") else run(text)
         return clean(zh, [b for _, b in terms]) or ""
 
+    _live_llm = 0.0
+
     def _translate_worker(self):
         while True:
             job = self.tq.get()
@@ -355,9 +358,15 @@ class Controller:
                         zh = one
                     elif self.llm.ok:
                         # 高品質翻譯開著時，講到一半的字幕：遊戲模式不翻（省 CPU），否則也用它翻
-                        if self.cfg["eco"]:
+                        # 日文句子長、動詞又在最後，等整句太久：最多每 2.5 秒先翻一次
+                        if self.cfg["eco"] and (lang != "ja" or time.time() - self._live_llm < 2.5):
                             continue
-                        zh = self.llm.translate(text, lang, terms)
+                        self._live_llm = time.time()
+
+                        def stop(_):  # 整句已經講完：馬上讓路，不要拖慢正式字幕
+                            if any(j[0] == "final" for j in list(self.tq.queue)):
+                                raise InterruptedError
+                        zh = self.llm.translate(text, lang, terms, stop)
                     else:
                         zh = self._nllb(tr, text, lang, terms)
                     if not zh:
@@ -852,7 +861,7 @@ class Panel(QWidget):
             self.lang_hint.setText("邊講邊出字用 SenseVoice，整句講完改用較準的 Qwen3-ASR。整句英文或中文也會自動分辨。"
                                    "要在 ② 下載約 940MB，還沒下載時先用一般模型；遊戲變卡就把下面的「韓文高精準辨識」關掉。")
         else:
-            self.lang_hint.setText(("選「韓文」時，整句中文、英文也會自動分辨，而且不會把短句誤聽成日文。" if self.c.cfg["lang"] == "ko" else "選「日文」時，短句比「自動偵測」不容易聽錯。" if self.c.cfg["lang"] == "ja" else "") + "中英日韓粵用 SenseVoice，快、可以邊講邊出字。其他語言請在選單選擇，或選「自動偵測（全部語言）」。")
+            self.lang_hint.setText(("選「韓文」時，整句中文、英文也會自動分辨，而且不會把短句誤聽成日文。" if self.c.cfg["lang"] == "ko" else "選「日文」時，短句比「自動偵測」不容易聽錯。日文建議到 ② 開啟高品質翻譯（Hy-MT2），語意會準很多。" if self.c.cfg["lang"] == "ja" else "") + "中英日韓粵用 SenseVoice，快、可以邊講邊出字。其他語言請在選單選擇，或選「自動偵測（全部語言）」。")
 
     def restyle(self):
         self.c.sub.restyle()

@@ -39,7 +39,7 @@ def clean(zh: str, keep=()):
 def prompt(text: str, lang: str, terms, topic: str = "") -> str:
     """固定不變的說明放最前面：伺服器會記住算過的開頭，每句只需要算後面不同的部分"""
     src = topic or ("韩国网络游戏玩家的语音聊天" if lang == "ko" else "")
-    head = (f"将以下{src or '文本'}翻译为中文，" + ("说话口语化，" if src else "") +
+    head = (f"将以下{src or '文本'}翻译为中文，" + ("说话口语化，" if src or lang == "ja" else "") +
             "注意只需要输出翻译后的结果，不要额外解释。\n\n")
     found = glossary.hits(terms, text)
     ref = "参考下面的翻译：\n" + "\n".join(f"{a} 翻译成 {b}" for a, b in found) + "\n\n" if found else ""

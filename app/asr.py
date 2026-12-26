@@ -277,6 +277,7 @@ class Recognizer:
             except Exception as e:
                 self.on_notice(f"無法分辨聲線：{e}")
         gap = np.zeros(3200, dtype=np.float32)
+        half = np.zeros(8000, dtype=np.float32)
         while self.running:
             with self._cv:
                 while self.running and not self._segs:
@@ -319,7 +320,8 @@ class Recognizer:
                         self.hq = None
                         self.on_notice("這台電腦跑韓文高精準模型太慢，已自動改用一般模型")
                 if not useful(t):
-                    t, l = decode(seg)
+                    # 日文前後補 0.5 秒靜音比較準（實測字錯誤率 9.8%→8.5%）；韓文補了反而變差，不補
+                    t, l = decode(np.concatenate([half, seg, half]) if self.cfg["lang"] == "ja" else seg)
                 if useful(t):
                     self.count += 1
                     self.on_final(t, l, len(seg) / 16000, self._who(seg))
