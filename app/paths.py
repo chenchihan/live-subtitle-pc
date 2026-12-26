@@ -13,6 +13,11 @@ def asset(name: str) -> str:
     return str(_BASE / "assets" / name)
 
 
+try:  # 打包時寫入的版次，顯示在視窗標題
+    BUILD = f"（build {Path(asset('build.txt')).read_text().strip()}）"
+except OSError:
+    BUILD = ""
+
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "LiveSubtitlePC"
 MODEL_DIR = DATA_DIR / "models"
 TRANSCRIPT_DIR = DATA_DIR / "transcripts"

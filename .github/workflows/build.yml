@@ -52,6 +52,32 @@ jobs:
       - name: proccap list 試跑
         shell: bash
         run: ./assets/proccap.exe list || true
+      - name: 翻譯引擎與說話者模型
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e
+          mkdir -p assets/llama assets/speaker /tmp/ll
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-b13718-bin-win-cpu-x64.zip" -D /tmp/ll
+          unzip -q /tmp/ll/*.zip -d /tmp/ll/x
+          cp "$(find /tmp/ll/x -name llama-server.exe)" assets/llama/
+          find /tmp/ll/x -name '*.dll' -exec cp {} assets/llama/ \;
+          find /tmp/ll/x -iname 'LICENSE*' -exec cp {} assets/llama/ \;
+          for d in msvcp140 vcruntime140 vcruntime140_1; do cp /c/Windows/System32/$d.dll assets/llama/; done
+          B=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          curl -fsSL $B/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 | tar xj -C /tmp/ll
+          cp /tmp/ll/sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx assets/speaker/segmentation.int8.onnx
+          cp /tmp/ll/sherpa-onnx-pyannote-segmentation-3-0/LICENSE assets/speaker/LICENSE-segmentation
+          curl -fsSL -o assets/speaker/embedding.onnx $B/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
+          ls -la assets/llama assets/speaker
+      - name: Windows 實際出字幕測試
+        shell: bash
+        timeout-minutes: 15
+        env: { PYTHONUTF8: "1" }
+        run: python tests/win_test.py
+      - name: 寫入版次
+        shell: bash
+        run: echo "${{ github.run_number }}" > assets/build.txt
       - name: Build exe
         shell: bash
         run: |

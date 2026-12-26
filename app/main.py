@@ -5,7 +5,7 @@ import sys
 import threading
 import webbrowser
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
@@ -16,12 +16,22 @@ from . import glossary, hotkey, models, s2t, tabcap, transcript
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .overlay import FONTS, SubtitleWindow
-from .paths import APP_NAME, EXPORT_DIR, VERSION, asset
+from .paths import APP_NAME, EXPORT_DIR, VERSION, BUILD, asset
 from .translate import Translator, lang_of
 from .config import threads as cfg_threads, apply_priority
 
 SUPPORT_URL = "https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=subtitlepc"
 ISSUE_URL = "https://github.com/steve19860004/live-subtitle-pc/issues/new/choose"
+
+
+class NoWheel(QObject):
+    """捲動設定視窗時，滑鼠經過選單、滑桿不會誤改設定"""
+
+    def eventFilter(self, w, e):
+        if e.type() == QEvent.Wheel:
+            e.ignore()
+            return True
+        return False
 
 
 class Bridge(QObject):
@@ -45,6 +55,8 @@ class Controller:
         self.b.live.connect(self.sub.live)
         self.b.final.connect(self.sub.sentence)
         self.b.notice.connect(self.sub.notice)
+        self.last_notice = ""
+        self.b.notice.connect(lambda m: setattr(self, "last_notice", m))
         self.b.toggle.connect(self.toggle)
         self.running = False      # 字幕顯示中
         self.alive = False        # 引擎已載入（暫停中也算）
@@ -57,6 +69,8 @@ class Controller:
         self.tq = queue.Queue()
         from .gemini import GeminiTranslator
         self.gem = GeminiTranslator(self.cfg, lambda m: self.b.notice.emit(m))
+        from .llm import LlmTranslator
+        self.llm = LlmTranslator(self.cfg, lambda m: self.b.notice.emit(m))
         self.latest_live = None
         self.live_seq = 0
         self._live_shown = False
@@ -121,10 +135,10 @@ class Controller:
             self.start()
 
     def start(self):
-        if not models.all_ready(self.cfg["lang"], self.source(), self.cfg["ko_hq"]):
+        if not models.all_ready(self.cfg["lang"], self.source()):
             self.panel.show_normal()
-            name, size = models.missing(self.cfg["lang"], self.source(), self.cfg["ko_hq"])
-            msg = f"請先在 ② 按「下載{name}」（{size}），下載完成後就能開字幕。"
+            name, size = models.missing(self.cfg["lang"], self.source())
+            msg = f"目前選的語言是「{LANG_LABEL[self.cfg['lang']]}」。\n請先在 ② 按「下載{name}」（{size}），下載完成後就能開字幕。"
             QMessageBox.information(self.panel, APP_NAME, msg)
             return
         self.sub.show()
@@ -153,6 +167,9 @@ class Controller:
             except Exception:
                 pass
             return False
+
+        if self.cfg["lang"] not in ("zh", "yue", "nan"):
+            self.llm.ensure()
 
         def boot():
             try:
@@ -222,6 +239,7 @@ class Controller:
                     x.stop()
                 except Exception:
                     pass
+        self.llm.stop()
         self.running = self.alive = self.paused = False
         self.tab_mode = False
         self.log.end()
@@ -258,6 +276,11 @@ class Controller:
         self.latest_live = None
         self.tq.put(("final", text, tag, dur))
 
+    @staticmethod
+    def _nllb(tr, text, lang, terms):
+        from .llm import clean
+        return (clean(tr.translate(text, lang, terms)) or "") if tr else ""
+
     def _translate_worker(self):
         while True:
             job = self.tq.get()
@@ -270,7 +293,17 @@ class Controller:
                     tr = self.trans  # 先取一份，避免切換遊戲模式時中途被清掉
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
-                    zh = s2t.convert(text) if lang == "zh" else tr.translate(text, lang, terms) if tr else ""
+                    if lang == "zh":
+                        zh = s2t.convert(text)
+                    elif self.llm.ok:
+                        # 高品質翻譯開著時，講到一半的字幕：遊戲模式不翻（省 CPU），否則也用它翻
+                        if self.cfg["eco"]:
+                            continue
+                        zh = self.llm.translate(text, lang, terms)
+                    else:
+                        zh = self._nllb(tr, text, lang, terms)
+                    if not zh:
+                        continue  # 沒翻出來就不顯示，不要拿外文頂替
                     if lv[0] == self.live_seq:
                         self.b.live.emit("" if lang == "zh" else text, zh)
                         self._live_shown = True
@@ -280,12 +313,18 @@ class Controller:
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
+                    from .llm import clean
                     zh = self.gem.translate(text, lang) if lang != "zh" else None
-                    if zh is None:
-                        zh = s2t.convert(text) if lang == "zh" else tr.translate(text, lang, terms) if tr else ""
+                    zh = clean(zh) if zh else None
+                    if zh is None and lang != "zh":
+                        behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 4  # 塞車時先用快的
+                        zh = (None if behind else self.llm.translate(text, lang, terms)) or self._nllb(tr, text, lang, terms)
+                    if lang == "zh":
+                        zh = s2t.convert(text)
                     orig = "" if lang == "zh" else text
                     # 前半句已經即時顯示過，長句才只播最後一段；沒顯示過就整句播完
-                    self.b.final.emit(orig, zh, self._live_shown)
+                    if zh:
+                        self.b.final.emit(orig, zh, self._live_shown)
                     self._live_shown = False
                     self.log.add(orig, zh, dur)
             except Exception as e:
@@ -316,7 +355,7 @@ class Panel(QWidget):
         self.c = c
         c.panel = self
         cfg = c.cfg
-        self.setWindowTitle(f"{APP_NAME} 電腦版 v{VERSION}")
+        self.setWindowTitle(f"{APP_NAME} 電腦版 v{VERSION}{BUILD}")
         self.setWindowIcon(make_icon(True))
         self.resize(520, 820)
         self.setStyleSheet("""
@@ -348,7 +387,9 @@ class Panel(QWidget):
         self.status = QLabel(wordWrap=True)
         self.btn = QPushButton(objectName="main", clicked=c.toggle)
         self.stop_btn = QPushButton("完全停止（釋放記憶體）", clicked=c.stop)
+        self.diag = hint("")
         gl.addWidget(self.status)
+        gl.addWidget(self.diag)
         gl.addWidget(self.btn)
         gl.addWidget(self.stop_btn)
         gl.addWidget(hint("快捷鍵：在任何程式按 <b>Ctrl + Alt + Z</b> 開／關字幕；也可以點右下角工作列的「字」圖示。\n"
@@ -365,7 +406,7 @@ class Panel(QWidget):
         gl.addWidget(self.bar)
         gl.addWidget(self.dl_btn)
         gl.addWidget(hint("辨識：SenseVoice（中／英／日／韓／粵，自動判斷語言）；其他語言用 Whisper 多語言模型（選到才需要下載，約 375MB）；台語用 Breeze-ASR-26（選到才下載，約 1.6GB）。"
-                          "翻譯：Meta NLLB-200。全部在電腦上執行，不上傳、不限次數。下載中斷再按一次會接續。"))
+                          "翻譯：騰訊 Hy-MT2（約 1.1GB，沒下載時用 NLLB-200）。全部在電腦上執行，不上傳、不限次數。下載中斷再按一次會接續。"))
         v.addWidget(g)
 
         # ③ 語言
@@ -455,7 +496,13 @@ class Panel(QWidget):
         gem_box.setVisible(cfg["gemini_tr"])
         gem.toggled.connect(lambda x: (cfg.set("gemini_tr", x), gem_box.setVisible(x)))
         gl.addWidget(QPushButton("自訂詞庫（固定人名、王名、遊戲用語的翻法）", clicked=self.edit_glossary))
-        hq = QCheckBox("韓文高精準辨識（選「韓文」時有效，較準但較吃 CPU）", checked=cfg["ko_hq"])
+        hq = QCheckBox("韓文高精準辨識（選「韓文」時有效，很吃 CPU，多數情況不需要）", checked=cfg["ko_hq"])
+        mt = QCheckBox("高品質翻譯（語意準很多；整句講完才翻，約多用 2GB 記憶體）", checked=cfg["hymt"])
+        mt.toggled.connect(lambda x: (self.set_restart("hymt", x), self.refresh_model()))
+        gl.addWidget(mt)
+        spk = QCheckBox("不同人接著講話時自動拆句", checked=cfg["split_spk"])
+        spk.toggled.connect(lambda x: self.set_restart("split_spk", x))
+        gl.addWidget(spk)
         hq.toggled.connect(lambda x: (self.set_restart("ko_hq", x), self.lang_note(), self.refresh_model()))
         gl.addWidget(hq)
         gl.addWidget(gem)
@@ -546,6 +593,10 @@ class Panel(QWidget):
                           f"• GPLv3 開源｜簡繁字典 OpenCC｜辨識 SenseVoice｜翻譯 NLLB-200（CC-BY-NC，限非商業使用）"))
         v.addWidget(g)
         v.addStretch(1)
+
+        self._nowheel = NoWheel(self)
+        for w in body.findChildren(QComboBox) + body.findChildren(QSlider):
+            w.installEventFilter(self._nowheel)
 
         # 工作列圖示
         self.tray = QSystemTrayIcon(make_icon(False), self)
@@ -687,7 +738,7 @@ class Panel(QWidget):
             self.lang_hint.setText("這個語言用 Whisper 多語言模型（約 99 種語言），比較慢，講完一句才出字。第一次要在 ② 下載約 375MB。")
         elif self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
             self.lang_hint.setText("邊講邊出字用 SenseVoice，整句講完改用較準的 Qwen3-ASR。整句英文或中文也會自動分辨。"
-                                   "第一次要在 ② 下載約 940MB；遊戲變卡就把下面的「韓文高精準辨識」關掉。")
+                                   "要在 ② 下載約 940MB，還沒下載時先用一般模型；遊戲變卡就把下面的「韓文高精準辨識」關掉。")
         else:
             self.lang_hint.setText("中英日韓粵用 SenseVoice，快、可以邊講邊出字。其他語言請在選單選擇，或選「自動偵測（全部語言）」。")
 
@@ -708,15 +759,31 @@ class Panel(QWidget):
             QTimer.singleShot(6000, lambda: (not self.c.running) and s.hide())
 
     def download(self):
-        self.c.downloader.start(lambda ok: None)
+        self.c.downloader.start(lambda ok: self.c.alive and self.c.llm.ensure())
+
+    def show_diag(self):
+        """一眼看出卡在哪：有沒有聲音進來、有沒有辨識到、最近的訊息"""
+        c, a = self.c, self.c.asr
+        out = []
+        if c.running and a:
+            out.append("聲音：" + ("有收到" if a.level > 0.003 else "沒有（播放看看；或來源選錯程式）"))
+            out.append(f"已辨識 {a.count} 句")
+            if self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
+                out.append("韓文高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
+        if c.running and c.cfg["hymt"] and c.cfg["lang"] not in ("zh", "yue", "nan"):
+            out.append("高品質翻譯：" + ("使用中" if c.llm.ok else "載入中" if models.ready("hymt") and not c.llm.failed else "還沒下載，先用一般翻譯" if not models.ready("hymt") else "無法使用"))
+        if c.last_notice:
+            out.append("訊息：" + c.last_notice)
+        self.diag.setText("｜".join(out))
 
     def refresh_model(self):
+        self.show_diag()
         d = self.c.downloader
         self.mlabel.setText(d.text())
         if self.c.screen:
             self.scr_status.setText("狀態：" + self.c.screen.status)
-        ready = models.all_ready(self.c.cfg["lang"], self.c.cfg["source"], self.c.cfg["ko_hq"])
-        name, size = models.missing(self.c.cfg["lang"], self.c.cfg["source"], self.c.cfg["ko_hq"])
+        ready = models.all_ready(self.c.cfg["lang"], self.c.cfg["source"], models.extras(self.c.cfg))
+        name, size = models.missing(self.c.cfg["lang"], self.c.cfg["source"], models.extras(self.c.cfg))
         self.dl_btn.setText(f"下載{name}（{size}）")
         self.dl_btn.setVisible(not ready)
         self.dl_btn.setEnabled(not d.running)
@@ -769,7 +836,7 @@ class Panel(QWidget):
         same = self._shown and self._shown[0] == key[0]
         self._shown = key
         it.setText(transcript.label(f))
-        for p, pick in zip(self.pages, (lambda o, z: z or o, lambda o, z: o or z)):
+        for p, pick in zip(self.pages, (lambda o, z: z or "（沒有翻出來）", lambda o, z: o or z)):
             bar = p.verticalScrollBar()
             old, bottom = bar.value(), bar.value() >= bar.maximum() - 4
             p.setPlainText("\n".join(f"[{transcript._hms(st, False)}] {pick(o, z)}" for st, _, o, z in rows))
@@ -832,6 +899,8 @@ def _selftest():
     import os as _os
     import psutil  # noqa
     import websockets.sync.server  # noqa
+    for f in ("llama/llama-server.exe", "speaker/segmentation.int8.onnx", "speaker/embedding.onnx"):
+        assert _os.path.exists(asset(f)), "缺少 " + f
     assert _os.path.exists(asset("browser-ext/manifest.json")), "缺少瀏覽器擴充功能"
     assert _os.path.exists(asset("proccap.exe")), "缺少 proccap.exe"
     # sherpa-onnx 與 onnxruntime 同時載入要能共存（讀畫面＋聽聲音切換時會在同一個程式裡）

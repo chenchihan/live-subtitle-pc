@@ -21,19 +21,20 @@ NO_SPACE = {"ja", "zh", "th", "lo", "km", "my"}  # 不用空白分詞的語言
 
 
 def lang_of(tag: str, text: str, setting: str) -> str:
+    # 先看文字：夾雜的句子常被標成「中文」，但裡面其實有韓文、日文，照標記會整句漏翻
+    if any("\uac00" <= c <= "\ud7a3" for c in text):
+        return "ko"
+    if any("\u3041" <= c <= "\u30ff" for c in text):
+        return "ja"
     t = (tag or "").lower().strip("<|> ")
     if "zh" in t or "yue" in t:
         return "zh"
-    if t in NLLB:
+    if t in NLLB and t not in ("ko", "ja"):
         return t
     if setting in ("zh", "yue", "nan"):
         return "zh"
-    if setting == "ko":  # 韓國人夾雜整句英文、中文時，照實際文字決定從哪種語言翻
-        if any("\uac00" <= c <= "\ud7a3" for c in text):
-            return "ko"
-        if any("぀" <= c <= "ヿ" for c in text):
-            return "ja"
-        if any("一" <= c <= "鿿" for c in text):
+    if setting == "ko" or t in ("ko", "ja"):  # 沒有韓文、日文字：照實際文字決定
+        if any("\u4e00" <= c <= "\u9fff" for c in text):
             return "zh"
         return "en" if any(c.isascii() and c.isalpha() for c in text) else "ko"
     if setting not in ("auto", "multi"):
@@ -114,7 +115,8 @@ class Translator:
             batch = [[src] + self._sp.encode(p, out_type=str) + ["</s>"] for p, _ in ps]
             # 實測：NLLB 輸出「簡體」比直接輸出繁體完整很多（繁體常漏翻），所以先翻簡體再轉台灣繁體
             r = self._tr.translate_batch(batch, target_prefix=[["zho_Hans"]] * len(batch), beam_size=4,
-                                         max_decoding_length=160, repetition_penalty=1.1)
+                                         max_decoding_length=160, repetition_penalty=1.1,
+                                         disable_unk=True)  # 不會的字不要輸出「⁇」
             outs = [tidy(self._sp.decode(x.hypotheses[0][1:])) for x in r]
         zh = "".join(o + ("" if o[-1] in "？！" else sep) for o, (_, sep) in zip(outs, ps) if o).rstrip("。，")
         return s2t.convert(zh)

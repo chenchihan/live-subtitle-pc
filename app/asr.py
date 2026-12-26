@@ -44,6 +44,13 @@ class Leveler:
         return np.clip(x * np.linspace(g0, g, len(x)), -1.0, 1.0).astype(np.float32)  # 平滑過渡，不產生雜音
 
 
+class Part(np.ndarray):
+    """已經依說話者拆過的句子，不用再拆"""
+
+    def __new__(cls, x):
+        return np.asarray(x, dtype=np.float32).view(cls)
+
+
 class Recognizer:
     def __init__(self, cfg, on_live, on_final, on_notice):
         self.cfg = cfg
@@ -55,6 +62,9 @@ class Recognizer:
         self.paused = False
         self._segs = deque()            # 切好、等著辨識的句子
         self._cv = threading.Condition()
+        self.hq = None                  # 韓文高精準模型（載好才有）
+        self.level = 0.0                # 最近的音量、已辨識句數：給設定視窗顯示狀態
+        self.count = 0
         self._busy = False
 
     def start(self):
@@ -84,7 +94,7 @@ class Recognizer:
         import sherpa_onnx
         lang = self.cfg["lang"]
         whisper = need_whisper(lang)
-        rec = tg = slid = hq = None
+        rec = tg = slid = None
         if lang == "nan":
             self.on_notice("載入台語模型中（約 1.6GB，要等一下）…")
             from .taigi import Taigi
@@ -109,15 +119,24 @@ class Recognizer:
                 model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),
                 num_threads=_thr(self.cfg, 4), use_itn=True, language="" if lang == "auto" else lang,
             )
-            if models.use_qwen(lang, self.cfg.get("ko_hq", True)):
-                self.on_notice("載入韓文高精準模型中（約 1GB，要等一下）…")
-                q = models.group_dir("qwen")
-                hq = sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
-                    conv_frontend=str(q / "conv_frontend.onnx"), encoder=str(q / "encoder.int8.onnx"),
-                    decoder=str(q / "decoder.int8.onnx"), tokenizer=str(q / "tokenizer"),
-                    num_threads=_thr(self.cfg, 4), max_total_len=1024,
-                    hotwords=glossary.hotwords(self.cfg.get("glossary", "")))
-        return rec, tg, slid, hq
+        return rec, tg, slid
+
+    def _load_hq(self):
+        """韓文高精準模型：在背景載入，載好之前先用 SenseVoice 出字幕"""
+        if not models.use_qwen(self.cfg["lang"], self.cfg.get("ko_hq", False)) or not models.ready("qwen"):
+            return
+        try:
+            import sherpa_onnx
+            q = models.group_dir("qwen")
+            hq = sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
+                conv_frontend=str(q / "conv_frontend.onnx"), encoder=str(q / "encoder.int8.onnx"),
+                decoder=str(q / "decoder.int8.onnx"), tokenizer=str(q / "tokenizer"),
+                num_threads=_thr(self.cfg, 4), max_total_len=1024,
+                hotwords=glossary.hotwords(self.cfg.get("glossary", "")))
+            if self.running:
+                self.hq = hq
+        except Exception as e:
+            self.on_notice(f"韓文高精準模型無法載入，改用一般模型：{e}")
 
     def _run(self):
         import sherpa_onnx
@@ -125,7 +144,7 @@ class Recognizer:
         whisper = need_whisper(lang)
         taigi = lang == "nan"
         try:
-            rec, tg, slid, hq = self._load()
+            rec, tg, slid = self._load()
         except Exception as e:
             self.on_notice(f"辨識模型載入失敗：{e}")
             return
@@ -137,7 +156,7 @@ class Recognizer:
             r = r or rec
             s = r.create_stream()
             s.accept_waveform(16000, x)
-            if r is hq:
+            if r is not rec:
                 r.decode_stream(s)
                 return s.result.text.strip(), ""  # 沒有語言標記，翻譯時看文字判斷
             with lock:
@@ -157,19 +176,19 @@ class Recognizer:
         def useful(t):
             return t and any(c.isalnum() for c in t) and not ((whisper or taigi) and any(h in t.lower() for h in HALLU))
 
-        threading.Thread(target=self._finals, args=(decode, useful, hq, taigi), daemon=True, name="asr-final").start()
+        threading.Thread(target=self._finals, args=(decode, useful, taigi), daemon=True, name="asr-final").start()
 
         vc = sherpa_onnx.VadModelConfig()
         vc.silero_vad.model = asset("silero_vad.onnx")
         vc.silero_vad.threshold = 0.35
-        # 韓文動詞在句尾，切太碎會翻錯：多等一下停頓、單句放長
-        vc.silero_vad.min_silence_duration = 0.45 if lang == "ko" else 0.25
+        vc.silero_vad.min_silence_duration = 0.25  # 等太久會把不同人的話黏成一句
         vc.silero_vad.min_speech_duration = 0.12  # 「네」「응」這種很短的回答也要收
-        vc.silero_vad.max_speech_duration = 15.0 if taigi else 10.0 if lang == "ko" else 8.0 if whisper else 6.0
+        vc.silero_vad.max_speech_duration = 15.0 if taigi else 8.0 if whisper else 6.0
         vc.silero_vad.window_size = 512
         vc.sample_rate = 16000
         vad = sherpa_onnx.VoiceActivityDetector(vc, buffer_size_in_seconds=30)
         self.on_notice("辨識引擎就緒，等待聲音…")
+        threading.Thread(target=self._load_hq, daemon=True, name="asr-hq").start()
 
         level = Leveler()
         buf = np.zeros(0, dtype=np.float32)
@@ -181,13 +200,16 @@ class Recognizer:
         last_audio = time.time()
         while self.running:
             try:
-                chunk = level(self.q.get(timeout=0.2))
+                raw = self.q.get(timeout=0.2)
+                self.level = max(float(np.abs(raw).max()) if len(raw) else 0.0, self.level * 0.8)
+                chunk = level(raw)
                 last_audio = time.time()
             except queue.Empty:
                 # 對方講完就完全沒有聲音資料（只聽單一程式時常見）：補靜音，最後一句才會結束
                 if self.paused or not 0.5 < time.time() - last_audio < 2.5:
                     continue
                 chunk = np.zeros(3200, dtype=np.float32)
+                self.level = 0.0
             buf = np.concatenate([buf, chunk])
             n = len(buf) // 512 * 512
             for i in range(0, n, 512):
@@ -230,8 +252,16 @@ class Recognizer:
                 live = np.zeros(0, dtype=np.float32)
                 pre = np.concatenate([pre, chunk])[-4800:]
 
-    def _finals(self, decode, useful, hq, taigi):
+    def _finals(self, decode, useful, taigi):
         """整句辨識（獨立執行緒）"""
+        slow = 0
+        split = None
+        if not taigi and self.cfg.get("split_spk", True):
+            try:
+                from .turns import TurnSplitter
+                split = TurnSplitter()
+            except Exception as e:
+                self.on_notice(f"無法分辨說話者：{e}")
         gap = np.zeros(3200, dtype=np.float32)
         while self.running:
             with self._cv:
@@ -252,12 +282,32 @@ class Recognizer:
             if skipped:
                 self.on_notice(f"電腦忙不過來，略過 {skipped} 句")
             self._busy = True
+            if split and wait < 6 and not isinstance(seg, Part):
+                try:
+                    parts = split(seg)
+                    if len(parts) > 1:
+                        seg = parts[0]
+                        with self._cv:
+                            self._segs.extendleft(reversed([Part(p) for p in parts[1:]]))
+                except Exception:
+                    split = None
             try:
                 # 排隊超過 6 秒：這句先用快的模型，不要越拖越慢
-                t, l = decode(seg, hq if hq is not None and wait < 6 else None)
-                if hq is not None and wait < 6 and not useful(t):
+                t = ""
+                hq = self.hq if wait < 6 else None
+                if hq is not None:
+                    t0 = time.time()
+                    t, l = decode(seg, hq)
+                    used = time.time() - t0
+                    # 比講話還慢，字幕會越拖越後面：連續三句就改回快的模型
+                    slow = slow + 1 if used > max(2.5, len(seg) / 16000) else 0
+                    if slow >= 3:
+                        self.hq = None
+                        self.on_notice("這台電腦跑韓文高精準模型太慢，已自動改用一般模型")
+                if not useful(t):
                     t, l = decode(seg)
                 if useful(t):
+                    self.count += 1
                     self.on_final(t, l, len(seg) / 16000)
             except Exception as e:
                 self.on_notice(f"辨識錯誤：{e}")

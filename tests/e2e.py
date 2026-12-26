@@ -44,12 +44,12 @@ import time  # noqa: E402
 import urllib.request  # noqa: E402
 from app import asr, config  # noqa: E402
 cfg = config.Config()
-cfg.update(lang="ko", source="audio", live_mode="stable")
+cfg.update(lang="ko", source="audio", live_mode="stable", ko_hq=True, hymt=False)
 dl = models.Downloader(cfg)
 dl.start()
 while dl.running:
     time.sleep(1)
-assert not dl.error and models.all_ready("ko"), dl.error
+assert not dl.error and models.all_ready("ko", "audio", models.extras(cfg)), dl.error
 vad = Path(asr.asset("silero_vad.onnx"))
 if not vad.exists():
     urllib.request.urlretrieve("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx", vad)

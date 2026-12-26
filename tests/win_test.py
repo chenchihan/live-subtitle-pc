@@ -1,0 +1,106 @@
+"""CI 用（Windows）：用正式的下載器抓模型，走一遍「啟動 → 收音 → 辨識 → 翻譯 → 字幕條」，確認真的會出字幕。"""
+import os
+import sys
+import tempfile
+import time
+import urllib.request
+import wave
+from pathlib import Path
+
+import numpy as np
+
+os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+from app import main as m, models  # noqa: E402
+
+wav = Path(os.environ["LOCALAPPDATA"]) / "ko.wav"
+urllib.request.urlretrieve("https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/test_wavs/ko.wav", wav)
+with wave.open(str(wav)) as w:
+    x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+
+
+class Cap:  # CI 沒有音效裝置：用檔案代替喇叭
+    def __init__(self, feed, *_):
+        self.feed, self.on = feed, True
+
+    def start(self):
+        import threading
+
+        def go():
+            while self.on:
+                for i in range(0, len(x), 1600):
+                    self.feed(x[i:i + 1600])
+                    time.sleep(0.1)
+                time.sleep(2)
+        threading.Thread(target=go, daemon=True).start()
+
+    def stop(self):
+        self.on = False
+
+
+m.LoopbackCapture = Cap
+m.QMessageBox.information = lambda *a: print("對話框", a[-1], flush=True)
+app = QApplication([])
+c = m.Controller(app)
+p = m.Panel(c)
+shown = []
+c.b.final.connect(lambda o, z, l: shown.append((o, z)))
+c.b.notice.connect(lambda t: print("notice", t, flush=True))
+
+
+HANGUL = lambda t: any("\uac00" <= c <= "\ud7a3" for c in t)  # noqa: E731
+
+
+def get(**kw):
+    c.cfg.update(live_mode="smooth", **kw)
+    c.downloader.start()
+    while c.downloader.running:
+        QTest.qWait(500)
+    assert not c.downloader.error, c.downloader.error
+
+
+def run(name, sec, done):
+    shown.clear()
+    c.start()
+    t0 = time.time()
+    while time.time() - t0 < sec and not (len(shown) >= 3 and done()):
+        QTest.qWait(200)
+    p.show_diag()
+    print(name, f"{time.time() - t0:.0f}s", shown, p.diag.text(), flush=True)
+    assert len(shown) >= 2 and all("생각" in o and z for o, z in shown[:2]), name
+    assert not any(HANGUL(z) or "⁇" in z for _, z in shown), name
+    assert done(), name
+
+
+def off():
+    c.stop()
+    QTest.qWait(500)
+
+
+get(lang="auto", hymt=False)
+c.cfg["hymt"] = True
+run("沒下載新模型也要有字幕", 60, lambda: True)
+off()
+get(lang="auto", hymt=True)
+run("高品質翻譯", 120, lambda: c.llm.ok)
+terms = m.glossary.parse(c.cfg["glossary"])
+t0 = time.time()
+S = ["아 진짜 짜증나네, 또 튕겼어.", "수고하셨습니다. 내일 봬요.", "지금 보스 앞에 적 길드 애들 와 있어요.", "我们现在去打王，不是 잡으러 갑시다。", "Let's go to the boss room."]
+for t in S:
+    out = c.llm.translate(t, m.lang_of("<|zh|>" if "我" in t else "", t, "auto"), terms)
+    print("翻譯", t, "→", out, flush=True)
+    assert out and not HANGUL(out), t
+print(f"平均 {(time.time() - t0) / len(S):.2f} 秒", flush=True)
+pid = c.llm.proc.pid
+off()
+import psutil  # noqa: E402
+time.sleep(1)
+assert not psutil.pid_exists(pid), "翻譯引擎沒有關掉"
+get(lang="ko", ko_hq=True)
+run("韓文高精準模型", 90, lambda: bool(c.asr and c.asr.hq))
+off()
+print("win ok", flush=True)
+os._exit(0)

@@ -87,9 +87,9 @@ class LoopbackCapture:
                 if mic is None:
                     raise RuntimeError(f"找不到「{name}」的播放錄音，請到 Windows 音效設定換一個輸出裝置試試")
                 last_err = None
-                for rate in RATES:
+                for rate, buf in [(r, r // 2) for r in RATES] + [(r, r // 10) for r in RATES]:
                     try:
-                        self._record(sc, mic, rate, name)
+                        self._record(sc, mic, rate, name, buf)
                         last_err = None
                         break
                     except Exception as e:  # 這個取樣率開不起來 → 換下一個
@@ -105,9 +105,9 @@ class LoopbackCapture:
                 self.on_error(f"擷取聲音失敗：{e}{hint}")
                 time.sleep(2)
 
-    def _record(self, sc, mic, rate, name):
+    def _record(self, sc, mic, rate, name, buf):
         rs = Resampler(rate)
-        with mic.recorder(samplerate=rate, blocksize=rate) as rec:  # 1 秒緩衝：電腦忙的時候才不會掉聲音
+        with mic.recorder(samplerate=rate, blocksize=buf) as rec:  # 大一點的緩衝：電腦忙的時候才不會掉聲音
             last_check = time.time()
             while self.running:
                 data = rec.record(numframes=rate // 10)

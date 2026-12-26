@@ -63,7 +63,10 @@ DEFAULTS = {
     "gemini_tr": False,      # Gemini 輔助翻譯（只送辨識好的文字）
     "gemini_key": "",
     "gemini_model": "gemini-3.5-flash-lite",
-    "ko_hq": True,           # 韓文整句用 Qwen3-ASR（較準、較吃 CPU）
+    "ver": 0,
+    "hymt": True,            # 整句用 Hy-MT2 翻譯（比 NLLB 準很多）
+    "split_spk": True,       # 依說話的人拆句
+    "ko_hq": False,          # 韓文整句用 Qwen3-ASR（較準、較吃 CPU）
     "glossary": "",          # 自訂詞庫，一行一個「原文=中文」
     "glossary_ver": 0,       # 內建遊戲用語已補到第幾版
     "topic": "",             # 內容說明（給 Gemini 參考，例如 HIT2 遊戲語音）
@@ -86,6 +89,9 @@ class Config(dict):
             pass
         if self["only_proc"] == "tab:":  # 舊版的「瀏覽器單一分頁」選項：現在改由分頁上的圖示自動切換
             self["only_proc"] = ""
+        if self["ver"] < 3:  # 實際使用「自動偵測」比韓文高精準更準：預設關掉，需要的人再自己開
+            self["ver"], self["ko_hq"] = 3, False
+            self.save()
         from . import glossary
         if self["glossary_ver"] < glossary.GAME_VER:
             self["glossary"] = glossary.with_game_terms(self["glossary"])

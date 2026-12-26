@@ -109,7 +109,7 @@ int wmain(int argc, wchar_t** argv) {
     wf.wFormatTag = WAVE_FORMAT_PCM; wf.nChannels = 1; wf.nSamplesPerSec = 16000; wf.wBitsPerSample = 16;
     wf.nBlockAlign = 2; wf.nAvgBytesPerSec = 32000;
     DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
-    hr = h->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 10000000, 0, &wf, nullptr);
+    hr = h->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 2000000, 0, &wf, nullptr);
     if (FAILED(hr)) {
         // 同一個 client 初始化失敗就要重新取得
         auto h2 = Make<Handler>();
@@ -120,7 +120,7 @@ int wmain(int argc, wchar_t** argv) {
         if (FAILED(h2->hr)) return fail("activate2 result", h2->hr);
         h = h2;
         wf.nChannels = 2; wf.nSamplesPerSec = 48000; wf.nBlockAlign = 4; wf.nAvgBytesPerSec = 192000;
-        hr = h->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 10000000, 0, &wf, nullptr);
+        hr = h->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2000000, 0, &wf, nullptr);
         if (FAILED(hr)) return fail("initialize", hr);
         down = true;
     }

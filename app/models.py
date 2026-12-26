@@ -27,28 +27,38 @@ GROUPS = {
     "qwen": ("csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
              ["conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx",
               "tokenizer/merges.txt", "tokenizer/vocab.json", "tokenizer/tokenizer_config.json"]),
+    # 高品質翻譯（Apache 2.0），用 llama.cpp 執行
+    "hymt": ("tencent/Hy-MT2-1.8B-GGUF", ["Hy-MT2-1.8B-Q4_K_M.gguf"]),
 }
 BASE = ["asr", "mt"]
-SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940}
-NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準"}
+SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940, "hymt": 1080}
+NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準", "hymt": "高品質翻譯"}
 
 
-def use_qwen(lang: str, ko_hq: bool = True) -> bool:
+def use_qwen(lang: str, ko_hq: bool = False) -> bool:
     return lang == "ko" and ko_hq
 
 
-def needed(lang: str, source: str = "audio", ko_hq: bool = True):
+def extras(cfg, source: str = ""):
+    """選用的模型：沒下載也能用，只是翻譯或辨識比較差"""
+    out = ["hymt"] if cfg["hymt"] and cfg["lang"] not in ("zh", "yue", "nan") else []
+    if use_qwen(cfg["lang"], cfg["ko_hq"]) and (source or cfg["source"]) != "screen":
+        out.append("qwen")
+    return out
+
+
+def needed(lang: str, source: str = "audio", extra=()):
     from .config import need_whisper
     if source == "screen":
-        return ["mt"]  # 讀畫面只需要翻譯模型（文字辨識模型約 20MB 會自動下載）
+        return ["mt", *extra]  # 讀畫面只需要翻譯模型（文字辨識模型約 20MB 會自動下載）
     if lang == "nan":
         return ["taigi"]  # 台語直接辨識成中文字，不用翻譯
-    return BASE + (["whisper"] if need_whisper(lang) else []) + (["qwen"] if use_qwen(lang, ko_hq) else [])
+    return BASE + (["whisper"] if need_whisper(lang) else []) + list(extra)
 
 
-def missing(lang: str, source: str = "audio", ko_hq: bool = True):
+def missing(lang: str, source: str = "audio", extra=()):
     """還沒下載的部分 → ("台語模型", "約 1.6GB")"""
-    miss = [g for g in needed(lang, source, ko_hq) if not ready(g)]
+    miss = [g for g in needed(lang, source, extra) if not ready(g)]
     mb = sum(SIZE_MB[g] for g in miss)
     size = f"約 {mb / 1000:.1f}GB" if mb >= 1000 else f"約 {mb}MB"
     name = "模型" if set(miss) >= set(BASE) else "、".join(NAME[g] for g in miss) + "模型"
@@ -69,8 +79,8 @@ def ready(g: str) -> bool:
     return (group_dir(g) / "ok").exists()
 
 
-def all_ready(lang: str = "auto", source: str = "audio", ko_hq: bool = True) -> bool:
-    return all(ready(g) for g in needed(lang, source, ko_hq))
+def all_ready(lang: str = "auto", source: str = "audio", extra=()) -> bool:
+    return all(ready(g) for g in needed(lang, source, extra))
 
 
 class Downloader:
@@ -86,10 +96,10 @@ class Downloader:
         self._metas = {}
 
     def groups(self):
-        return needed(self.cfg["lang"], self.cfg["source"], self.cfg["ko_hq"])
+        return needed(self.cfg["lang"], self.cfg["source"], extras(self.cfg))
 
     def text(self) -> str:
-        if all_ready(self.cfg["lang"], self.cfg["source"], self.cfg["ko_hq"]):
+        if all_ready(self.cfg["lang"], self.cfg["source"], extras(self.cfg)):
             w = "（含多語言模型）" if "whisper" in self.groups() else "（台語模型）" if "taigi" in self.groups() else ""
             return f"模型：已下載完成{w}"
         if self.running:
@@ -98,11 +108,11 @@ class Downloader:
             return f"下載中 {self.current}… {mb(self.done)} / {mb(self.total) or '?'} MB{pct}"
         if self.error:
             return f"下載失敗：{self.error}（再按一次會接續下載）"
-        name, size = missing(self.cfg["lang"], self.cfg["source"], self.cfg["ko_hq"])
+        name, size = missing(self.cfg["lang"], self.cfg["source"], extras(self.cfg))
         return f"尚未下載{name}（{size}），請按下載"
 
     def start(self, on_end=None):
-        if self.running or all_ready(self.cfg["lang"], self.cfg["source"], self.cfg["ko_hq"]):
+        if self.running or all_ready(self.cfg["lang"], self.cfg["source"], extras(self.cfg)):
             return
         groups = self.groups()
         self.running, self.error, self.done, self.total = True, "", 0, 0
@@ -127,7 +137,7 @@ class Downloader:
             finally:
                 self.running = False
                 if on_end:
-                    on_end(all_ready(self.cfg["lang"], self.cfg["source"], self.cfg["ko_hq"]))
+                    on_end(all_ready(self.cfg["lang"], self.cfg["source"], extras(self.cfg)))
 
         threading.Thread(target=run, daemon=True).start()
 
