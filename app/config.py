@@ -63,6 +63,8 @@ DEFAULTS = {
     "gemini_tr": False,      # Gemini 輔助翻譯（只送辨識好的文字）
     "gemini_key": "",
     "gemini_model": "gemini-3.5-flash-lite",
+    "glossary": "",          # 自訂詞庫，一行一個「原文=中文」
+    "topic": "",             # 內容說明（給 Gemini 參考，例如 HIT2 遊戲語音）
     "eco": True,             # 遊戲模式：少用 CPU 執行緒＋降低程式優先順序，讓遊戲優先
 }
 

@@ -26,6 +26,19 @@ for text, lang in [("How are you doing today? I can't believe we finally made it
     print(lang, "→", zh)
     assert zh and any("一" <= c <= "鿿" for c in zh), zh
 
+# 自訂詞庫：印出有無詞庫的差別；指定的中文多數句子要出現，且不能殘留韓文
+from app import glossary  # noqa: E402
+terms = glossary.parse(glossary.GAME_KO)
+ko = ["보스 언제 나와요?", "오늘 저녁에 길드 레이드 있어요.", "힐러가 부족해요. 빨리 와주세요.",
+      "공성전 준비 다 됐어?", "이 사냥터는 사람이 너무 많아.", "다이아로 버프 샀어요."]
+good = 0
+for text in ko:
+    a, b = t.translate(text, "ko"), t.translate(text, "ko", terms)
+    good += glossary.accepted(b, glossary.hits(terms, text))
+    print("詞庫", text, "| 無：", a, "| 有：", b)
+print(f"詞庫命中 {good}/{len(ko)}")
+assert good >= len(ko) - 2
+
 import sherpa_onnx  # noqa: E402
 d = models.group_dir("asr")
 rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),

@@ -80,9 +80,10 @@ class Recognizer:
         vc = sherpa_onnx.VadModelConfig()
         vc.silero_vad.model = asset("silero_vad.onnx")
         vc.silero_vad.threshold = 0.45
-        vc.silero_vad.min_silence_duration = 0.25
+        # 韓文動詞在句尾，切太碎會翻錯：多等一下停頓、單句放長
+        vc.silero_vad.min_silence_duration = 0.45 if lang == "ko" else 0.25
         vc.silero_vad.min_speech_duration = 0.25
-        vc.silero_vad.max_speech_duration = 15.0 if taigi else 8.0 if whisper else 6.0
+        vc.silero_vad.max_speech_duration = 15.0 if taigi else 10.0 if lang == "ko" else 8.0 if whisper else 6.0
         vc.silero_vad.window_size = 512
         vc.sample_rate = 16000
         vad = sherpa_onnx.VoiceActivityDetector(vc, buffer_size_in_seconds=30)

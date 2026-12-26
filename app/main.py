@@ -7,12 +7,12 @@ import webbrowser
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGroupBox,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGroupBox,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import hotkey, models, s2t, transcript
+from . import glossary, hotkey, models, s2t, tabcap, transcript
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .overlay import FONTS, SubtitleWindow
@@ -129,7 +129,9 @@ class Controller:
                     if not adopt("asr", asr):
                         return
                     asr.start()
-                    if self.cfg.get("only_proc"):
+                    if self.cfg.get("only_proc") == tabcap.TAB:
+                        cap = tabcap.TabCapture(asr.feed, self.b.notice.emit)
+                    elif self.cfg.get("only_proc"):
                         from .proccap import ProcessCapture
                         cap = ProcessCapture(self.cfg["only_proc"], asr.feed, self.b.notice.emit)
                     else:
@@ -209,18 +211,20 @@ class Controller:
                         continue  # 已經有更新的句子，丟掉舊的即時字幕
                     _, text, tag = lv
                     tr = self.trans  # 先取一份，避免切換遊戲模式時中途被清掉
+                    terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
-                    zh = s2t.convert(text) if lang == "zh" else tr.translate(text, lang) if tr else ""
+                    zh = s2t.convert(text) if lang == "zh" else tr.translate(text, lang, terms) if tr else ""
                     if lv[0] == self.live_seq:
                         self.b.live.emit("" if lang == "zh" else text, zh)
                 else:
                     _, text, tag, dur = job
                     tr = self.trans
+                    terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
                     zh = self.gem.translate(text, lang) if lang != "zh" else None
                     if zh is None:
-                        zh = s2t.convert(text) if lang == "zh" else tr.translate(text, lang) if tr else ""
+                        zh = s2t.convert(text) if lang == "zh" else tr.translate(text, lang, terms) if tr else ""
                     orig = "" if lang == "zh" else text
                     self.b.final.emit(orig, zh, True)
                     self.log.add(orig, zh, dur)
@@ -348,9 +352,11 @@ class Panel(QWidget):
         row2.addWidget(self.app_pick)
         row2.addWidget(QPushButton("重新整理", clicked=self.fill_apps))
         al.addLayout(row2)
+        al.addWidget(QPushButton("安裝「單一分頁」擴充功能（Chrome／Edge）", clicked=self.install_ext))
         al.addWidget(hint("選「整台電腦」就是全部聲音都翻。選某個程式就只翻它的聲音（例如只翻 Chrome，不翻 Spotify 的音樂）。"
                           "清單是目前有開著聲音的程式，找不到就先讓它播放再按「重新整理」。"
-                          "需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改回整台電腦。"))
+                          "需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改回整台電腦。"
+                          "只想翻瀏覽器的某一個分頁：先裝擴充功能，再選「瀏覽器單一分頁」。"))
         self.app_pick.activated.connect(
             lambda i: i >= 0 and self.set_restart("only_proc", self.app_pick.itemData(i) or ""))
         self.app_pick.completer().activated[str].connect(self._app_from_text)
@@ -388,6 +394,7 @@ class Panel(QWidget):
                           "講到一半的字幕先用電腦翻譯，整句講完再換成 Gemini 的版本；額度用完或沒網路時自動改回電腦翻譯。"))
         gem_box.setVisible(cfg["gemini_tr"])
         gem.toggled.connect(lambda x: (cfg.set("gemini_tr", x), gem_box.setVisible(x)))
+        gl.addWidget(QPushButton("自訂詞庫（固定人名、王名、遊戲用語的翻法）", clicked=self.edit_glossary))
         gl.addWidget(gem)
         gl.addWidget(gem_box)
         gl.addWidget(hint("想更準的小技巧：① 知道影片是什麼語言就直接選，不要用自動偵測；"
@@ -534,13 +541,62 @@ class Panel(QWidget):
         self.app_pick.blockSignals(True)
         self.app_pick.clear()
         self.app_pick.addItem("要聽的聲音：整台電腦（全部）", "")
+        self.app_pick.addItem("只聽：瀏覽器單一分頁", tabcap.TAB)
         names = audio_apps()
-        if cur and cur not in names:
+        if cur and cur != tabcap.TAB and cur not in names:
             names.insert(0, cur)
         for n in names:
             self.app_pick.addItem(f"只聽：{n}", n)
         self.app_pick.setCurrentIndex(max(0, self.app_pick.findData(cur)))
         self.app_pick.blockSignals(False)
+
+    def install_ext(self):
+        try:
+            path = tabcap.export_extension()
+        except OSError as e:
+            QMessageBox.warning(self, APP_NAME, f"無法建立擴充功能資料夾：{e}")
+            return
+        QApplication.clipboard().setText(str(path))
+        QMessageBox.information(self, APP_NAME, (
+            "只要裝一次：\n\n"
+            "1. Chrome 網址列輸入 chrome://extensions（Edge 是 edge://extensions）\n"
+            "2. 打開右上角的「開發人員模式」\n"
+            "3. 按「載入未封裝項目」，在資料夾欄位貼上路徑（已經幫你複製好）：\n"
+            f"{path}\n"
+            "4. 按瀏覽器右上角的拼圖圖示，把「字」釘選出來\n\n"
+            "使用：這裡選「只聽：瀏覽器單一分頁」並開啟字幕，再到要翻的分頁按一下「字」圖示。"
+            "圖示出現綠色 ON 就是正在聽；再按一次停止，在別的分頁按就會換過去。"))
+
+    def edit_glossary(self):
+        cfg = self.c.cfg
+        d = QDialog(self)
+        d.setWindowTitle("自訂詞庫")
+        d.resize(460, 520)
+        v = QVBoxLayout(d)
+        v.addWidget(QLabel("一行一個，格式：原文=中文，例如 보스=王。\n"
+                           "辨識常聽錯的字也可以加，例如把聽錯的寫法也對到同一個中文。", wordWrap=True))
+        box = QPlainTextEdit(cfg["glossary"])
+        v.addWidget(box)
+
+        def add_game():
+            have = {a for a, _ in glossary.parse(box.toPlainText())}
+            new = [f"{a}={b}" for a, b in glossary.parse(glossary.GAME_KO) if a not in have]
+            if new:
+                box.appendPlainText("\n".join(new))
+        v.addWidget(QPushButton("加入韓文遊戲常用詞", clicked=add_game))
+        v.addWidget(QLabel("內容說明（選填，只有開 Gemini 輔助翻譯時有用）"))
+        topic = QLineEdit(cfg["topic"])
+        topic.setPlaceholderText("例如：HIT2 遊戲的 Discord 語音，血盟成員討論打王")
+        v.addWidget(topic)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Save).setText("儲存")
+        bb.button(QDialogButtonBox.Cancel).setText("取消")
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        v.addWidget(bb)
+        if d.exec():
+            cfg.set("glossary", box.toPlainText().strip())
+            cfg.set("topic", topic.text().strip())
 
     def pick_region(self):
         from .screen import RegionPicker
@@ -669,6 +725,8 @@ def _selftest():
     import rapidocr  # noqa
     import os as _os
     import psutil  # noqa
+    import websockets.sync.server  # noqa
+    assert _os.path.exists(asset("browser-ext/manifest.json")), "缺少瀏覽器擴充功能"
     assert _os.path.exists(asset("proccap.exe")), "缺少 proccap.exe"
     # sherpa-onnx 與 onnxruntime 同時載入要能共存（讀畫面＋聽聲音切換時會在同一個程式裡）
     vc = sherpa_onnx.VadModelConfig()

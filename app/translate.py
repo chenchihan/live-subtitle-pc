@@ -2,7 +2,7 @@
 import re
 import threading
 
-from . import models, s2t
+from . import glossary, models, s2t
 
 NLLB = {
     "en": "eng_Latn", "ja": "jpn_Jpan", "ko": "kor_Hang",
@@ -86,9 +86,18 @@ class Translator:
                                           inter_threads=1, intra_threads=threads)
         s2t.warm_up()
 
-    def translate(self, text: str, lang: str) -> str:
+    def translate(self, text: str, lang: str, terms=()) -> str:
+        """terms：自訂詞庫 [(原文, 中文)]"""
         if lang == "zh":
             return s2t.convert(text)
+        found = glossary.hits(terms, text)
+        if found:
+            zh = self._nllb(glossary.substitute(text, found), lang)
+            if glossary.accepted(zh, found):
+                return zh
+        return self._nllb(text, lang)  # 沒用到詞庫，或換詞後翻壞了：照原文翻
+
+    def _nllb(self, text: str, lang: str) -> str:
         src = NLLB.get(lang, "eng_Latn")
         ps = pieces(text, lang)
         if not ps:

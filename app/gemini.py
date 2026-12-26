@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 
 from .config import LANG_LABEL
-from . import s2t
+from . import glossary, s2t
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
@@ -32,10 +32,23 @@ class GeminiTranslator:
             model = DEFAULT_MODEL
         src = "外語" if lang in ("auto", "multi") else LANG_LABEL.get(lang, "外語")
         ctx = "\n".join(f"{a} → {b}" for a, b in self.history)
+        terms = glossary.parse(self.cfg.get("glossary", ""))[:200]
+        topic = self.cfg.get("topic", "").strip()[:200]
+        extra = ""
+        if lang == "ko":
+            extra += ("韓文常省略主詞、語尾分敬語和半語：依上下文補出正確的人稱，不要亂加「我」或「你」，語氣照原文。"
+                      "辨識常把發音相近的字寫錯（連音、收尾音），不通順時請用讀音推回原本的詞。\n")
+        if topic:
+            extra += f"內容情境：{topic}\n"
+        if terms:
+            extra += "固定詞彙（原文出現這些詞或讀音很像的詞時，一定用指定的中文）：\n" + "\n".join(
+                f"{a} = {b}" for a, b in terms) + "\n"
         prompt = (f"你是影片即時字幕翻譯。把下面這句{src}字幕翻成「台灣繁體中文」：口語自然、用台灣慣用詞、"
                   "不要簡體字、不要加註解或引號，只回翻譯本身。\n語音辨識可能有錯字，請依上下文推測正確意思。\n"
+                  + extra
                   + (f"前面幾句（只供參考，不要重翻）：\n{ctx}\n" if ctx else "") + f"要翻的句子：{text}")
-        body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode()
+        body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
+                           "generationConfig": {"temperature": 0.2}}).encode()
         req = urllib.request.Request(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             data=body, headers={"Content-Type": "application/json", "x-goog-api-key": key})
@@ -46,7 +59,7 @@ class GeminiTranslator:
             if not out:
                 return None
             zh = s2t.convert(out)
-            self.history = (self.history + [(text, zh)])[-4:]
+            self.history = (self.history + [(text, zh)])[-8:]
             return zh
         except urllib.error.HTTPError as e:
             self.pause_until = time.time() + (60 if e.code == 429 else 20)
