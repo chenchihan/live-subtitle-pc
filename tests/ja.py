@@ -8,7 +8,15 @@ H = "https://huggingface.co/"
 sh = lambda c: subprocess.run(c, shell=True, check=True)
 tsv = lambda l: [x.split("\t") for x in urllib.request.urlopen(f"{H}datasets/google/fleurs/resolve/main/data/{l}/test.tsv").read().decode().splitlines()]
 J = tsv("ja_jp"); ref = {c[1]: c[2] for c in J}
-N = lambda t: re.sub(r"[^\w]|_|ー", "", unicodedata.normalize("NFKC", t)).lower()
+def kan(m):
+    v = n = 0
+    for c in m[0]:
+        if c in "十百千": v += (n or 1) * {"十": 10, "百": 100, "千": 1000}[c]; n = 0
+        else: n = n * 10 + "〇一二三四五六七八九".index(c)
+    return str(v + n)
+
+
+N = lambda t: re.sub(r"[〇一二三四五六七八九十百千]+", kan, re.sub(r"[^\w]|_|ー", "", unicodedata.normalize("NFKC", t)).lower())
 
 
 def ed(a, b):
@@ -49,13 +57,14 @@ for a in ["sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"] + [x for x in A if re.s
         print("JA 失敗", n, repr(e)[:300], flush=True)
 rng = np.random.default_rng(0)
 for name, r in R.items():
-    for cond in ("乾淨", "吵雜10dB", "切成6秒"):
+    for cond in ("乾淨", "吵雜10dB", "切成6秒", "切成2秒"):
         e = t = 0; dur = cpu = 0; ex = []
         for x, w in C:
             if cond == "吵雜10dB": x = (x + rng.standard_normal(len(x)) * np.sqrt((x ** 2).mean() / 10)).astype("float32")
-            seg = [x] if cond != "切成6秒" else [x[i:i + 96000] for i in range(0, len(x), 96000)]
+            seg = [x] if "切" not in cond else [x[i:i + (L := 16000 * int(cond[2]))] for i in range(0, len(x), 16000 * int(cond[2]))]
             o = ""; c0 = time.time()
             for y in seg:
+                if len(y) < 16000: y = np.concatenate([y, np.zeros(16000 - len(y), np.float32)])
                 s = r.create_stream(); s.accept_waveform(16000, y); r.decode_stream(s); o += re.sub(r"<\|.*?\|>", "", s.result.text)
             cpu += time.time() - c0; dur += len(x) / 16000
             e += ed(N(w), N(o)); t += len(N(w)); ex.append(o)
