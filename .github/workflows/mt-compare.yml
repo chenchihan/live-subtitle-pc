@@ -11,7 +11,7 @@ jobs:
         with: { python-version: "3.11" }
       - env: { GH_TOKEN: "${{ github.token }}", LOCALAPPDATA: /home/runner }
         run: |
-          pip install -q ctranslate2 sentencepiece "numpy<2.3"
-          M=~/LiveSubtitlePC/models/mt; mkdir -p $M
-          for f in config.json shared_vocabulary.txt sentencepiece.bpe.model model.bin; do curl -fsSL -o $M/$f https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8/resolve/main/$f; done
-          python tests/mt_compare.py
+          pip install -q "numpy<2.3"
+          mkdir -p /tmp/l && cd /tmp/l
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
+          cd $GITHUB_WORKSPACE && lscpu | grep "Model name" && python tests/mt_compare.py
