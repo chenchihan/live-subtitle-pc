@@ -32,9 +32,11 @@ class Leveler:
 
     def __call__(self, x):
         rms = float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
-        if rms > 0.0008:  # 幾乎無聲時不調整，避免把底噪放大
-            k = 0.5 if rms > self.lv else 0.06  # 變大聲馬上降、變小聲慢慢升
-            self.lv += (rms - self.lv) * k
+        # 變大聲馬上降；變小聲約半秒升上來，大聲的人講完換小聲的人才不會漏
+        if rms > self.lv:
+            self.lv += (rms - self.lv) * 0.8
+        else:
+            self.lv += (max(rms, 0.004) - self.lv) * 0.2
         g = min(10.0, max(1.0, 0.06 / max(self.lv, 1e-4)))
         g0, self.g = self.g, g
         if g0 < 1.01 and g < 1.01:
