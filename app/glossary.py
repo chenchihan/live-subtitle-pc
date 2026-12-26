@@ -149,7 +149,9 @@ def parse(raw: str):
         if line.lstrip().startswith("#"):
             continue
         a, sep, b = line.replace("＝", "=").partition("=")
-        if sep and a.strip() and b.strip():
+        if not sep and a.strip():  # 只寫名字、沒有等號：照原文顯示
+            out[a.strip()] = a.strip()
+        elif sep and a.strip() and b.strip():
             out[a.strip()] = b.strip()
     return sorted(out.items(), key=lambda t: -len(t[0]))
 

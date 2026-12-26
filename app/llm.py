@@ -21,13 +21,19 @@ _HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]+")
 _KANA = re.compile(r"[\u3040-\u30ff]")
 
 
-def clean(zh: str):
-    """中文字幕裡不該有的東西：未知字符號、沒翻到的韓文。大半沒翻到就回 None"""
+def clean(zh: str, keep=()):
+    """中文字幕裡不該有的東西：未知字符號、沒翻到的韓文。大半沒翻到就回 None。
+    keep：要照原文顯示的名字，不清掉"""
+    held = [k for k in keep if k in zh]
+    for i, k in enumerate(held):
+        zh = zh.replace(k, chr(0xE100 + i))
     zh = zh.replace("⁇", "").replace("\ufffd", "")
     left = sum(len(x) for x in _HANGUL.findall(zh))
     if left * 3 > len(zh):
         return None
     zh = re.sub(r"\s{2,}", " ", _HANGUL.sub("", zh)).strip()
+    for i, k in enumerate(held):
+        zh = zh.replace(chr(0xE100 + i), k)
     return zh if any(c.isalnum() for c in zh) else None
 
 
@@ -160,4 +166,4 @@ class LlmTranslator:
             out = self._ask(prompt(text, lang, terms, self.cfg.get("topic", "").strip()[:100]), 12)
         except Exception:
             return None
-        return clean(s2t.convert(" ".join(out.split())))
+        return clean(s2t.convert(" ".join(out.split())), [b for _, b in terms])

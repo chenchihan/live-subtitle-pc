@@ -89,9 +89,17 @@ def off():
     QTest.qWait(500)
 
 
-get(lang="auto", hymt=False)
-c.cfg["hymt"] = True
-run("沒下載新模型也要有字幕", 60, lambda: True)
+assert c.cfg["hymt"] is False and models.missing(c.cfg["lang"], "audio", models.extras(c.cfg))[1] == "約 860MB"
+get(lang="auto")
+run("預設：自動偵測＋原本的翻譯", 60, lambda: True)
+from app import names  # noqa: E402
+T = m.glossary.parse(c.cfg["glossary"])
+for t in ["민수님 지금 어디세요?", "철수씨가 보스 잡았어요.", "나 Kevin 이랑 같이 갈게.", "Thank you so much, Kevin.", "아 진짜 짜증나네, 또 튕겼어.", "수고하셨습니다. 내일 봬요."]:
+    lg = m.lang_of("", t, "auto")
+    k = names.keep_terms(t, lg)
+    out = c._nllb(c.trans, t, lg, k + T)
+    print("翻譯（原本的模型）", t, "→", out, flush=True)
+    assert out and "⁇" not in out and all(n in out for n, _ in k), t
 off()
 get(lang="auto", hymt=True)
 run("高品質翻譯", 120, lambda: c.llm.ok)

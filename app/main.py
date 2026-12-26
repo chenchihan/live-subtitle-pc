@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import glossary, hotkey, models, s2t, tabcap, transcript
+from . import glossary, hotkey, models, names, s2t, tabcap, transcript
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .overlay import FONTS, SubtitleWindow
@@ -279,7 +279,7 @@ class Controller:
     @staticmethod
     def _nllb(tr, text, lang, terms):
         from .llm import clean
-        return (clean(tr.translate(text, lang, terms)) or "") if tr else ""
+        return (clean(tr.translate(text, lang, terms), [b for _, b in terms]) or "") if tr else ""
 
     def _translate_worker(self):
         while True:
@@ -293,8 +293,12 @@ class Controller:
                     tr = self.trans  # 先取一份，避免切換遊戲模式時中途被清掉
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
+                    terms = names.keep_terms(text, lang) + terms
+                    one = names.single(text, lang, terms) if lang != "zh" else None
                     if lang == "zh":
                         zh = s2t.convert(text)
+                    elif one:
+                        zh = one
                     elif self.llm.ok:
                         # 高品質翻譯開著時，講到一半的字幕：遊戲模式不翻（省 CPU），否則也用它翻
                         if self.cfg["eco"]:
@@ -312,10 +316,12 @@ class Controller:
                     tr = self.trans
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
+                    terms = names.keep_terms(text, lang) + terms
+                    one = names.single(text, lang, terms) if lang != "zh" else None
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
                     from .llm import clean
-                    zh = self.gem.translate(text, lang) if lang != "zh" else None
-                    zh = clean(zh) if zh else None
+                    zh = one or (self.gem.translate(text, lang) if lang != "zh" else None)
+                    zh = clean(zh, [b for _, b in terms]) if zh else None
                     if zh is None and lang != "zh":
                         behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 4  # 塞車時先用快的
                         zh = (None if behind else self.llm.translate(text, lang, terms)) or self._nllb(tr, text, lang, terms)
@@ -406,7 +412,7 @@ class Panel(QWidget):
         gl.addWidget(self.bar)
         gl.addWidget(self.dl_btn)
         gl.addWidget(hint("辨識：SenseVoice（中／英／日／韓／粵，自動判斷語言）；其他語言用 Whisper 多語言模型（選到才需要下載，約 375MB）；台語用 Breeze-ASR-26（選到才下載，約 1.6GB）。"
-                          "翻譯：騰訊 Hy-MT2（約 1.1GB，沒下載時用 NLLB-200）。全部在電腦上執行，不上傳、不限次數。下載中斷再按一次會接續。"))
+                          "翻譯：Meta NLLB-200（可選用騰訊 Hy-MT2）。全部在電腦上執行，不上傳、不限次數。下載中斷再按一次會接續。"))
         v.addWidget(g)
 
         # ③ 語言
@@ -497,7 +503,7 @@ class Panel(QWidget):
         gem.toggled.connect(lambda x: (cfg.set("gemini_tr", x), gem_box.setVisible(x)))
         gl.addWidget(QPushButton("自訂詞庫（固定人名、王名、遊戲用語的翻法）", clicked=self.edit_glossary))
         hq = QCheckBox("韓文高精準辨識（選「韓文」時有效，很吃 CPU，多數情況不需要）", checked=cfg["ko_hq"])
-        mt = QCheckBox("高品質翻譯（語意準很多；整句講完才翻，約多用 2GB 記憶體）", checked=cfg["hymt"])
+        mt = QCheckBox("改用 Hy-MT2 翻譯（選用：語意較準，要下載約 1.1GB、多用約 2GB 記憶體）", checked=cfg["hymt"])
         mt.toggled.connect(lambda x: (self.set_restart("hymt", x), self.refresh_model()))
         gl.addWidget(mt)
         spk = QCheckBox("不同人接著講話時自動拆句", checked=cfg["split_spk"])
@@ -697,6 +703,7 @@ class Panel(QWidget):
         d.resize(460, 520)
         v = QVBoxLayout(d)
         v.addWidget(QLabel("一行一個，格式：原文=中文，例如 보스=王。\n"
+                           "只寫名字、不加等號，就會照原文顯示不翻譯，例如 민수。\n"
                            "辨識常聽錯的字也可以加，例如把聽錯的寫法也對到同一個中文。", wordWrap=True))
         box = QPlainTextEdit(cfg["glossary"])
         v.addWidget(box)
