@@ -6,7 +6,7 @@ on:
 permissions: { contents: read }
 jobs:
   cmp:
-    if: inputs.what != 'voices'
+    if: inputs.what == 'mt'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,3 +31,14 @@ jobs:
           mkdir -p assets/speaker
           curl -fsSL -o assets/speaker/embedding.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
           python tests/voices.py
+  accent:
+    if: inputs.what == 'accent'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: |
+          pip install -q "numpy<2.3" sherpa-onnx pyarrow soundfile soxr
+          curl -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2 | tar xj -C /tmp
+          python tests/accent.py
