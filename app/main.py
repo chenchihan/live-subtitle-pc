@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider, QStyle, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import glossary, hotkey, kspace, models, names, s2t, tabcap, transcript
+from . import glossary, hotkey, kspace, models, names, s2t, tabcap, transcript, webwin
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper
 from .overlay import FONTS, SubtitleWindow
@@ -82,6 +82,8 @@ class Controller:
         self._own = None  # 自己字幕的範圍（比例），給讀畫面排除
         # 在瀏覽器分頁按「字」→ 自動開字幕、只聽那一頁；再按一次 → 回到原本的狀態
         self.tab_mode = False
+        self.win = None                # 專用瀏覽器視窗的程序
+        self.win_mode = False
         self.tab_title = ""
         self._before_tab = False       # 按之前字幕是不是本來就開著
         self.b.tab_on.connect(self._tab_on)
@@ -124,8 +126,35 @@ class Controller:
         if self._before_tab:
             self.start()
 
+    # ---------- 專用瀏覽器視窗 ----------
+    def open_window(self, text):
+        had = self.win and self.win.poll() is None
+        p = webwin.launch(text)
+        if had:
+            if self.win_mode and self.alive:  # 已經在聽這個視窗：只是多開一頁
+                if self.paused:
+                    self.resume()
+                return
+        else:
+            self.win = p
+            self._before_tab = self.running and not self.tab_mode
+        if self.alive:
+            self.stop()
+        self.win_mode = True
+        self.start()
+        if not self.alive:  # 模型還沒下載
+            self.win_mode = False
+
+    def _check_window(self):
+        if self.win and self.win.poll() is not None:  # 視窗關掉了
+            self.win = None
+            if self.win_mode:
+                self.stop()
+                if self._before_tab:
+                    self.start()
+
     def source(self):
-        return "audio" if self.tab_mode else self.cfg["source"]
+        return "audio" if self.tab_mode or self.win_mode else self.cfg["source"]
 
     # ---------- 開關 ----------
     def toggle(self):
@@ -154,6 +183,7 @@ class Controller:
             gen = self._gen
 
         source, tab_mode = self.source(), self.tab_mode
+        win_pid = self.win.pid if self.win_mode and self.win else None
 
         def current():
             return gen == self._gen
@@ -194,7 +224,10 @@ class Controller:
                     asr.start()
                     if tab_mode:
                         return  # 聲音由分頁送進來（finally 會更新畫面）
-                    if self.cfg.get("only_proc"):
+                    if win_pid:
+                        from .proccap import ProcessCapture
+                        cap = ProcessCapture("專用視窗", asr.feed, self.b.notice.emit, pid=win_pid)
+                    elif self.cfg.get("only_proc"):
                         from .proccap import ProcessCapture
                         cap = ProcessCapture(self.cfg["only_proc"], asr.feed, self.b.notice.emit)
                     else:
@@ -241,21 +274,22 @@ class Controller:
                     pass
         self.llm.stop()
         self.running = self.alive = self.paused = False
-        self.tab_mode = False
+        self.tab_mode = self.win_mode = False
         self.log.end()
         self.sub.hide()
         self.b.state.emit()
 
     def restart(self):
-        tab = self.tab_mode
+        tab, win = self.tab_mode, self.win_mode
         self.stop()
 
         def go():
-            self.tab_mode = tab
+            self.tab_mode, self.win_mode = tab, win
             self.start()
         QTimer.singleShot(300, go)
 
     def _update_own(self):
+        self._check_window()
         from PySide6.QtGui import QGuiApplication
         r = self.sub.drawn_rect()
         if not r:
@@ -476,11 +510,18 @@ class Panel(QWidget):
         row2.addWidget(self.app_pick)
         row2.addWidget(QPushButton("重新整理", clicked=self.fill_apps))
         al.addLayout(row2)
-        al.addWidget(QPushButton("安裝「單一分頁」擴充功能（Chrome／Edge）", clicked=self.install_ext))
+        row3 = QHBoxLayout()
+        self.url = QLineEdit()
+        self.url.setPlaceholderText("貼上網址（留空＝YouTube）")
+        self.url.returnPressed.connect(self.open_window)
+        row3.addWidget(self.url, 1)
+        row3.addWidget(QPushButton("只翻這個網頁", clicked=self.open_window))
+        al.addLayout(row3)
+        al.addWidget(hint("會開一個專用視窗並自動開始字幕，只聽那個視窗，關掉就停止。第一次要在裡面重新登入網站，之後會記得。"))
         al.addWidget(hint("選「整台電腦」就是全部聲音都翻。選某個程式就只翻它的聲音（例如只翻 Chrome，不翻 Spotify 的音樂）。"
                           "清單是目前有開著聲音的程式，找不到就先讓它播放再按「重新整理」。"
                           "需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改回整台電腦。"
-                          "只想翻瀏覽器的某一個分頁：裝好擴充功能後，直接在那個分頁按「字」圖示，字幕會自動開始，這裡不用改。"))
+                          ""))
         self.app_pick.activated.connect(
             lambda i: i >= 0 and self.set_restart("only_proc", self.app_pick.itemData(i) or ""))
         self.app_pick.completer().activated[str].connect(self._app_from_text)
@@ -531,6 +572,7 @@ class Panel(QWidget):
         gl.addWidget(hq)
         gl.addWidget(gem)
         gl.addWidget(gem_box)
+        gl.addWidget(QPushButton("進階：用擴充功能翻平常的分頁", clicked=self.install_ext))
         gl.addWidget(hint("想更準的小技巧：① 中英日韓用「自動偵測」就好，其他語言才需要自己選；"
                           "② 影片有 CC 字幕時改用「讀畫面字幕」；③ 打開 Gemini 輔助翻譯。"))
         self.lang_note()
@@ -709,6 +751,12 @@ class Panel(QWidget):
         self.app_pick.setCurrentIndex(max(0, self.app_pick.findData(cur)))
         self.app_pick.blockSignals(False)
 
+    def open_window(self):
+        try:
+            self.c.open_window(self.url.text())
+        except Exception as e:
+            QMessageBox.warning(self, APP_NAME, f"無法開啟專用視窗：{e}")
+
     def install_ext(self):
         try:
             path = tabcap.export_extension()
@@ -832,7 +880,7 @@ class Panel(QWidget):
     def refresh(self):
         c = self.c
         if c.running:
-            where = f"，只聽分頁：{c.tab_title}" if c.tab_mode else ""
+            where = f"，只聽分頁：{c.tab_title}" if c.tab_mode else "，只聽專用視窗" if c.win_mode else ""
             self.status.setText(f"● 字幕執行中（{LANG_LABEL[c.cfg['lang']]} → 繁中{where}）")
             self.btn.setText("暫停字幕（Ctrl+Alt+Z）")
         elif c.alive:

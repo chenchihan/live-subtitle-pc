@@ -43,8 +43,9 @@ def root_pid(name):
 
 
 class ProcessCapture:
-    def __init__(self, name, on_chunk, on_error=None):
+    def __init__(self, name, on_chunk, on_error=None, pid=None):
         self.name = name
+        self.pid = pid  # 指定某一個程序（專用視窗）；沒有就用名稱找
         self.on_chunk = on_chunk
         self.on_error = on_error or (lambda m: None)
         self.running = False
@@ -75,7 +76,7 @@ class ProcessCapture:
         boost_thread()
         warned_missing = False
         while self.running:
-            pid = root_pid(self.name)
+            pid = self.pid or root_pid(self.name)
             if pid is None:
                 if not warned_missing:
                     warned_missing = True

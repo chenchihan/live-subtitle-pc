@@ -107,6 +107,31 @@ for t in ["민수님 지금 어디세요?", "민수야 빨리 텔 타고 와.", 
 print(f"人名保留 {kept}/{total}", flush=True)
 assert kept * 2 >= total
 off()
+# 專用視窗：真的開瀏覽器，確認是獨立程式、關掉後字幕會停
+from app import proccap, webwin  # noqa: E402
+import psutil  # noqa: E402
+real = proccap.ProcessCapture
+seen = []
+proccap.ProcessCapture = lambda name, feed, err=None, pid=None: (seen.append(pid), Cap(feed))[1]
+print("瀏覽器", webwin.find_browser(), flush=True)
+c.open_window("about:blank")
+QTest.qWait(8000)
+proc = psutil.Process(c.win.pid)
+kids = proc.children(recursive=True)
+print("專用視窗", proc.name(), "優先順序", proc.nice(), "子程序", len(kids), "聽", seen, p.status.text(), flush=True)
+assert c.win_mode and c.alive and seen == [proc.pid] and kids
+c.open_window("https://example.com")  # 再開一頁：沿用同一個視窗程式
+QTest.qWait(3000)
+assert c.win.pid == proc.pid and c.alive
+for k in [proc, *kids]:
+    try:
+        k.kill()
+    except psutil.Error:
+        pass
+QTest.qWait(1500)
+print("關掉視窗後", c.alive, c.win_mode, flush=True)
+assert not c.alive and not c.win_mode
+proccap.ProcessCapture = real
 if not os.environ.get("FULL_TEST"):
     print("win ok（略過選用模型）", flush=True)
     os._exit(0)
