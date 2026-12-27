@@ -8,6 +8,13 @@ n=lambda t:"".join(c for c in t if c.isalnum())
 M="/tmp/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/"
 rec=so.OfflineRecognizer.from_sense_voice(model=M+"model.int8.onnx",tokens=M+"tokens.txt",num_threads=4,use_itn=False,language="ko")
 rng=np.random.default_rng(1); random.seed(1)
+Z0=np.zeros(8000,np.float32)
+REC={}
+def dz(x,ja=False):
+    r=rec
+    if ja:
+        r=REC.setdefault("ja",None) or REC.update(ja=so.OfflineRecognizer.from_sense_voice(model=M+"model.int8.onnx",tokens=M+"tokens.txt",num_threads=4,use_itn=False,language="ja")) or REC["ja"]
+    q=r.create_stream(); q.accept_waveform(16000,x); r.decode_stream(q); return TAG.sub("",q.result.text).strip()
 def music(k):
     t=np.arange(k)/16000; y=np.zeros(k)
     for b in range(0,k,8000):
@@ -42,7 +49,7 @@ def scene(kind):
     return np.concatenate([y,np.zeros(16000,np.float32)]).astype(np.float32)
 K=["正常","小聲1/10","很小聲1/40","大小聲交錯","音效後馬上講話","小聲又隔很久","背景音樂","背景音樂較大","雜音","大小聲緊接","只有音樂","只有雜音"]
 S={k:scene(k) for k in K}
-def pipe(y,thr=.35,sil=.25,lev=Leveler,pre=0.,post=0.,minsp=.12,nrm=False):
+def pipe(y,thr=.35,sil=.25,lev=Leveler,pre=0.,post=0.,minsp=.12,nrm=False,retry=False,ja=False):
     c=so.VadModelConfig(); v=c.silero_vad; v.model='assets/silero_vad.onnx'; v.threshold=thr; v.min_silence_duration=sil; v.min_speech_duration=minsp; v.max_speech_duration=6.; v.window_size=512; c.sample_rate=16000
     d=so.VoiceActivityDetector(c,buffer_size_in_seconds=60); l=lev(); z=np.concatenate([l(y[i:i+1600]) for i in range(0,len(y),1600)]); segs=[]; last=0
     for i in range(0,len(z)-511,512):
@@ -53,8 +60,9 @@ def pipe(y,thr=.35,sil=.25,lev=Leveler,pre=0.,post=0.,minsp=.12,nrm=False):
     out=[]
     for a,k in segs:
         b=max(last,a-int(pre*16000)); e=a+k; last=e; x=z[b:e+int(post*16000)]; x=x if not nrm else x*min(8,.08/(np.sqrt((x*x).mean())+1e-6))
-        s=rec.create_stream(); s.accept_waveform(16000,x); rec.decode_stream(s); t=TAG.sub("",s.result.text).strip()
-        if any(c.isalnum() for c in t) and not KANA.search(t): out.append(t)
+        t=dz(x,ja)
+        if retry and not ja and (not n(t) or KANA.search(t)): t=dz(np.concatenate([Z0,x,Z0]),ja)
+        if any(c.isalnum() for c in t) and (ja or not KANA.search(t)): out.append(t)
     return out
 ref=n("".join(t for t,_ in L))
 def sc(o):
@@ -73,13 +81,38 @@ def show(name,**k):
         o=pipe(S[q],**k); r.append(f"{len(o)}句" if q.startswith("只有") else "%.0f/%.0f"%sc(o))
     print('SE',name,"|"," ".join(r),"| %.0fs"%(time.time()-t),flush=True)
 
-print("SE 句",len(L),"秒",len(S["正常"])//16000,K)
-whole=[]
-for t,x in L:
-    q=rec.create_stream(); q.accept_waveform(16000,x); rec.decode_stream(q); whole.append(TAG.sub("",q.result.text))
-print("SE 不斷句直接辨識（上限）",sc(whole))
-show("現在"); show("門檻.28",thr=.28); show("門檻.45",thr=.45)
-show("前補.15",pre=.15); show("前.2後.1",pre=.2,post=.1); show("前.3後.2",pre=.3,post=.2)
-show("等停頓.4",sil=.4,pre=.2,post=.1)
-show("單句音量",pre=.2,post=.1,nrm=True)
-for a in ((.8,.35,.06,10),(.8,.35,.08,20),(.5,.2,.08,20),(.8,.5,.06,20)): show("音量%s"%(a,),pre=.2,post=.1,lev=mk(*a))
+
+from app import kspace
+def wer(o,ref):
+    a=kspace.fix(" ".join(o),()).split(); b=ref.split(); a=[re.sub(r"\W","",q) for q in a]; m=sum(q.size for q in difflib.SequenceMatcher(None,b,a,autojunk=False).get_matching_blocks()); return 100*m/len(b)
+RT=" ".join(t for t,_ in L)
+def fx(kind):
+    y=np.zeros(16000*120,np.float32)
+    for _ in range(150):
+        a=rng.integers(0,len(y)-16000)
+        if kind=="爆炸": k=int(rng.integers(1600,9000)); y[a:a+k]+=boom(k)*rng.uniform(.1,.9)
+        elif kind=="鍵盤": y[a:a+400]+=(rng.normal(0,.3,400)*np.exp(-np.arange(400)/60)).astype(np.float32)
+        else:
+            k=int(rng.integers(1000,6000)); f=rng.uniform(300,2500); y[a:a+k]+=(np.sin(2*np.pi*f*np.arange(k)/16000)*np.exp(-np.arange(k)/k*4)*.4).astype(np.float32)
+    return np.clip(y,-1,1)
+F={k:fx(k) for k in ("爆炸","鍵盤","提示音")}; F["音樂"]=music(16000*120)*.5; F["雜音"]=rng.normal(0,.01,16000*120).astype(np.float32)
+OLD={}; NEW=dict(thr=.3,minsp=.06,pre=.3,post=.2,retry=True)
+for name,k in (("現在",OLD),("新",NEW),("新但最短.12",dict(NEW,minsp=.12)),("新但門檻.35",dict(NEW,thr=.35))):
+    show(name,**k)
+    print("SE",name,"整詞正確",[ "%.0f"%wer(pipe(S[q],**k),RT) for q in ("正常","小聲1/10","背景音樂","雜音")],flush=True)
+    for q,y in F.items(): o=pipe(y,**k); print("SE   只有",q,"兩分鐘亂跳",len(o),"句",o[:8],flush=True)
+# 日文
+import tarfile,unicodedata
+H="https://huggingface.co/datasets/google/fleurs/resolve/main/data/ja_jp/"
+W={c[1]:c[2] for c in (l.split("\t") for l in urllib.request.urlopen(H+"test.tsv").read().decode().splitlines())}
+subprocess.run(["curl","-fsSL","-o","/tmp/a.tgz",H+"audio/test.tar.gz"],check=True); J=[]
+with tarfile.open("/tmp/a.tgz") as z:
+    for m in z:
+        k=m.name.split("/")[-1]
+        if k in W: J.append((sf.read(io.BytesIO(z.extractfile(m).read()),dtype="float32")[0],W[k]))
+        if len(J)>=120: break
+N=lambda t:re.sub(r"[^\w]|_|ー","",unicodedata.normalize("NFKC",t)).lower()
+y=np.concatenate([np.concatenate([x,np.zeros(12000,np.float32)]) for x,_ in J]); ref=N("".join(t for _,t in J)); _dz=dz
+for name,k,pad in (("現在",OLD,1),("新",NEW,1),("新不補靜音",NEW,0)):
+    dz=(lambda x,ja,_p=pad:_dz(np.concatenate([Z0,x,Z0]) if _p else x,ja))
+    h=N("".join(pipe(y,ja=True,**k))); m=sum(b.size for b in difflib.SequenceMatcher(None,ref,h,autojunk=False).get_matching_blocks()); print("SE 日文",name,"找回 %.1f%% 多餘 %.1f%%"%(100*m/len(ref),100*(len(h)-m)/len(ref)),flush=True)
