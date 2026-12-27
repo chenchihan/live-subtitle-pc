@@ -39,7 +39,7 @@ A = [l.split()[0] for l in os.popen("gh release view asr-models -R k2-fsa/sherpa
 print("JA 可用", A, flush=True)
 one = lambda d, p: (sorted(glob.glob(f"{d}/{p}")) or [None])[0]
 R = {}
-for a in ["sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"] + [x for x in A if "ja-reazonspeech" in x][:1]:
+for a in ["sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"] :
     n = a if a.startswith("sherpa") else f"sherpa-onnx-{a}.tar.bz2"
     try:
         sh(f"curl -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{n} | tar xj -C /tmp")
@@ -59,9 +59,9 @@ sh("curl -fsSL -o /tmp/vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/d
 rng = np.random.default_rng(0)
 
 
-def split(x):
+def split(x, mx=6.0):
     """和程式一樣的斷句"""
-    c = so.VadModelConfig(); v = c.silero_vad; v.model = "/tmp/vad.onnx"; v.threshold = .35; v.min_silence_duration = .25; v.min_speech_duration = .12; v.max_speech_duration = 6.0; v.window_size = 512; c.sample_rate = 16000
+    c = so.VadModelConfig(); v = c.silero_vad; v.model = "/tmp/vad.onnx"; v.threshold = .35; v.min_silence_duration = .25; v.min_speech_duration = .12; v.max_speech_duration = mx; v.window_size = 512; c.sample_rate = 16000
     d = so.VoiceActivityDetector(c, buffer_size_in_seconds=60); out = []
     x = np.concatenate([x, np.zeros(16000, np.float32)])
     for i in range(0, len(x) - 511, 512): d.accept_waveform(x[i:i + 512])
@@ -76,15 +76,13 @@ def dec(r, y, pad):
     s = r.create_stream(); s.accept_waveform(16000, y); r.decode_stream(s); return re.sub(r"<\|.*?\|>", "", s.result.text)
 
 
+r = R["SenseVoice"]
+sp = lambda t: len(re.findall(r"(?<=[ぁ-んァ-ヶ一-龥])\s+(?=[ぁ-んァ-ヶ一-龥])", t)) > 0
 for cond in ("乾淨", "吵雜10dB"):
-    D = [((x if cond == "乾淨" else (x + rng.standard_normal(len(x)) * np.sqrt((x ** 2).mean() / 10)).astype("float32")), w) for x, w in C]
-    G = [(split(x), w) for x, w in D]
-    ln = [len(y) / 16000 for a, _ in G for y in a]
-    print("JA 斷句", cond, len(ln), "段，長度中位數", np.median(ln), "短於1.5秒", sum(q < 1.5 for q in ln))
-    for name, r in R.items():
-        for pad in (0, .25, .5):
-            e = t = em = 0; c0 = time.time(); ex = []
-            for a, w in G:
-                p = [dec(r, y, pad) for y in a]; em += sum(not q.strip() for q in p); o = "".join(p)
-                e += ed(N(w), N(o)); t += len(N(w)); ex.append(p)
-            print(f"JA 實際斷句 {name} {cond} 補靜音{pad} 字錯誤率 {e / t:.1%} 空白段 {em} 時間 {time.time() - c0:.0f}s", ex[:3] if pad == 0.25 and cond == "乾淨" else "", flush=True)
+    for mx in (6.0, 4.5, 3.5, 2.5):
+        e = t = n = q = 0; ln = []; ex = []
+        for x, w in C:
+            y = x if cond == "乾淨" else (x + rng.standard_normal(len(x)) * np.sqrt((x ** 2).mean() / 10)).astype("float32")
+            a = split(y, mx); p = [dec(r, z, .5) for z in a]; ln += [len(z) / 16000 for z in a]
+            e += ed(N(w), N("".join(p))); t += len(N(w)); n += len(p); q += sum(map(sp, p)); ex.append(p)
+        print(f"JA 上限{mx} {cond} 字錯誤率 {e / t:.1%} 段數 {n} 平均 {np.mean(ln):.1f}s 最長 {max(ln):.1f}s 夾空格 {q}/{n}", ex[1] if cond == "乾淨" else "", flush=True)
