@@ -132,7 +132,9 @@ print("瀏覽器", webwin.find_browser(), flush=True)
 c.open_window("about:blank")
 QTest.qWait(8000)
 proc = psutil.Process(c.win.pid)
-kids = proc.children(recursive=True)
+t0 = time.time()
+while not (kids := proc.children(recursive=True)) and time.time() - t0 < 30:
+    QTest.qWait(500)  # 測試機很慢時，瀏覽器的子程序會晚一點才開
 print("專用視窗", proc.name(), "優先順序", proc.nice(), "子程序", len(kids), "聽", seen, p.status.text(), flush=True)
 assert c.win_mode and c.alive and seen == [proc.pid] and kids
 c.open_window("https://example.com")  # 再開一頁：沿用同一個視窗程式
