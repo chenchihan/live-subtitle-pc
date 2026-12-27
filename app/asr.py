@@ -121,7 +121,7 @@ class Recognizer:
             d = models.group_dir("asr")
             rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(
                 model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),
-                num_threads=_thr(self.cfg, 4), use_itn=True, language="" if lang == "auto" else lang,
+                num_threads=2 if self.cfg.get("video") else _thr(self.cfg, 4), use_itn=True, language="" if lang == "auto" else lang,
             )
         return rec, tg, slid
 
@@ -240,7 +240,7 @@ class Recognizer:
 
             iv = 0.0 if (whisper or taigi) else {"fast": 0.6, "stable": 0.0}.get(self.cfg["live_mode"], 1.5)
             if iv > 0 and self.cfg.get("video"):
-                iv = 0.6
+                iv = 0.8
             if vad.is_speech_detected():
                 if len(live) == 0:
                     live = pre
@@ -250,7 +250,7 @@ class Recognizer:
                         and not self._segs and not self._busy:  # 整句優先，忙的時候先不做即時字幕
                     last_partial = now
                     t, l = decode(live)
-                    if useful(t):
+                    if useful(t) and sum(2 if ord(ch) > 0x2e80 else 1 for ch in t if ch.isalnum()) >= 8:  # 太短的半句（The.／うちの？）翻不出意思
                         if who is None and len(live) >= 16000:
                             who = self._who(live, False)
                         self.on_live(t, l, who)

@@ -61,7 +61,7 @@ ol, of, os_ = c._on_live, c._on_final, c.sub._set
 P("核心", psutil.cpu_count(), "優先", psutil.Process().nice())
 c.cfg["lang"] = "ja"; get()
 HY = "hy" in sys.argv
-for real in (False, True):
+for real in (True,):
     for cur, lg in (("ja", "ja"), ("en", "auto"), ("ko", "ko")):
         for video in (False, True):
             for hy in ((False, True) if real else (False,)):

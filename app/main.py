@@ -308,6 +308,7 @@ class Controller:
     def _on_final(self, text, tag, dur, who=None):
         self.live_seq += 1
         self.latest_live = None
+        self.utt += 1
         self.tq.put(("final", text, tag, dur, who))
 
     def _load_trans(self):
@@ -330,7 +331,8 @@ class Controller:
         zh = phrases.splice(text, run, lang) if lang in ("ko", "ja") else run(text)
         return clean(zh, [b for _, b in terms]) or ""
 
-    _live_llm = 0.0
+    _live_llm = _live_next = 0.0
+    _live_done = _live_len = utt = 0
 
     def _translate_worker(self):
         while True:
@@ -339,8 +341,11 @@ class Controller:
             try:
                 if job[0] == "live":
                     lv = self.latest_live
-                    if not lv or lv[0] != self.live_seq or not self.tq.empty():
-                        continue  # 已經有更新的句子，丟掉舊的即時字幕
+                    if not lv or lv[0] == self._live_done or any(j[0] == "final" for j in list(self.tq.queue)):
+                        continue  # 整句已經講完，或這段剛翻過
+                    if time.time() < self._live_next:
+                        continue  # 翻譯和休息各半，整句來的時候才不用等
+                    self._live_done, utt, began = lv[0], self.utt, time.time()
                     _, text, tag, who = lv
                     tr = self.trans  # 先取一份，避免切換遊戲模式時中途被清掉
                     terms = glossary.parse(self.cfg["glossary"])
@@ -371,9 +376,11 @@ class Controller:
                         zh = self._nllb(tr, text, lang, terms)
                     if not zh:
                         continue  # 沒翻出來就不顯示，不要拿外文頂替
-                    if lv[0] == self.live_seq:
+                    self._live_next = time.time() + min(1.5, time.time() - began)
+                    # 同一句還沒講完就顯示（以前要求「沒有更新的半句」，電腦慢時會翻好又全部丟掉）
+                    if utt == self.utt:
                         self.b.live.emit("" if lang == "zh" else text, zh, who)
-                        self._live_shown = True
+                        self._live_shown, self._live_len = True, len(zh)
                 else:
                     _, text, tag, dur, who = job
                     tr = self.trans
@@ -392,6 +399,8 @@ class Controller:
                     zh = clean(zh, [b for _, b in terms]) if zh else None
                     if zh is None and lang != "zh":
                         def partial(t, o=text, w=who):  # 邊翻邊顯示，不用等整句
+                            if self._live_shown and len(t) < self._live_len:
+                                return  # 畫面上已經有更長的半句：不要縮回去重新長
                             self.b.live.emit(o, t, w)
                             self._live_shown = True
                         behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 2  # 塞車時先用快的
@@ -406,7 +415,7 @@ class Controller:
                     # 前半句已經即時顯示過，長句才只播最後一段；沒顯示過就整句播完
                     if zh:
                         self.b.final.emit(orig, zh, self._live_shown, who)
-                    self._live_shown = False
+                    self._live_shown, self._live_len = False, 0
                     self.log.add(orig, zh, dur)
             except Exception as e:
                 self.b.notice.emit(f"翻譯錯誤：{e}")
