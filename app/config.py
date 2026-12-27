@@ -52,26 +52,25 @@ DEFAULTS = {
     "size": 30,              # 中文字級（px）
     "bg": 45,                # 底色深淺 0~90
     "lock": False,           # 點擊穿透
-    "live_mode": "smooth",   # smooth / fast / stable
+    "live_mode": "stable",   # stable 講完一句才顯示 / smooth / fast
     "record": True,          # 字幕紀錄
     "pos": None,             # [x, y] 字幕視窗位置
     "hotkey": True,          # Ctrl+Alt+Z 開關字幕
     "source": "audio",       # audio 聽聲音 / screen 讀畫面字幕
     "region": None,          # 手動框的字幕範圍 [l, t, r, b]（比例），None = 自動找
     "region_auto": True,
-    "only_proc": "",         # 只聽這個程式的聲音（例如 chrome.exe），空字串＝整台電腦
+    "only_proc": "auto",     # auto＝自動找正在播放的瀏覽器或播放器；程式名稱＝只聽它；空字串＝整台電腦
     "gemini_tr": False,      # Gemini 輔助翻譯（只送辨識好的文字）
     "gemini_key": "",
     "gemini_model": "gemini-3.5-flash-lite",
     "ver": 0,
-    "hymt": False,           # 整句改用 Hy-MT2 翻譯（選用，要另外下載）
-    "spk_color": True,       # 不同聲線用不同顏色
+    "hymt": True,            # 整句用 Hy-MT2 翻譯（內建；還沒下載時先用 NLLB）
     "split_spk": True,       # 依說話的人拆句
     "ko_hq": False,          # 韓文整句用 Qwen3-ASR（較準、較吃 CPU）
     "glossary": "",          # 自訂詞庫，一行一個「原文=中文」
     "glossary_ver": 0,       # 內建遊戲用語已補到第幾版
     "topic": "",             # 內容說明（給 Gemini 參考，例如 HIT2 遊戲語音）
-    "video": False,         # 看影片（低延遲）：講到一半就翻，開著時不套用遊戲模式
+    "video": True,           # True＝一般（字幕較快）；False＝遊戲模式（省 CPU、讓遊戲優先）
     "eco": True,             # 遊戲模式：少用 CPU 執行緒＋降低程式優先順序，讓遊戲優先
 }
 
@@ -93,6 +92,13 @@ class Config(dict):
             self["only_proc"] = ""
         if self["ver"] < 3:  # 實際使用「自動偵測」比韓文高精準更準：預設關掉，需要的人再自己開
             self["ver"], self["ko_hq"] = 3, False
+            self.save()
+        if self["ver"] < 4:  # 介面整合：Hy-MT2 內建、聲音來源自動、遊戲模式預設關閉
+            self["ver"], self["hymt"] = 4, True
+            self["only_proc"] = self["only_proc"] or "auto"
+            self["video"], self["eco"] = True, True  # 遊戲模式預設關閉
+            self["live_mode"] = "stable"
+            self.pop("spk_color", None)
             self.save()
         from . import glossary
         if self["glossary_ver"] < glossary.GAME_VER:
@@ -131,7 +137,7 @@ SENSE_LANGS = {"auto", "en", "ja", "ko", "zh", "yue"}
 
 
 def saving(cfg) -> bool:
-    """現在要不要省 CPU（看影片低延遲開著時不省）"""
+    """現在要不要省 CPU（遊戲模式有沒有開）"""
     return cfg.get("eco", True) and not cfg.get("video", False)
 
 

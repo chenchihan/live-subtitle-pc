@@ -67,7 +67,8 @@ static int list_sessions() {
                 std::wstring name = p.substr(p.find_last_of(L"\\") + 1);
                 char buf[MAX_PATH * 3];
                 int m = WideCharToMultiByte(CP_UTF8, 0, name.c_str(), -1, buf, sizeof(buf), nullptr, nullptr);
-                if (m > 0) printf("%lu\t%s\n", (unsigned long)pid, buf);
+                AudioSessionState st = AudioSessionStateInactive; c->GetState(&st);  // 第三欄：1＝正在播放
+                if (m > 0) printf("%lu\t%s\t%d\n", (unsigned long)pid, buf, st == AudioSessionStateActive ? 1 : 0);
             }
             CloseHandle(ph);
         }

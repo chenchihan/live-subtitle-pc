@@ -30,7 +30,7 @@ jobs:
           WH=https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main
           for f in small-tokens.txt small-encoder.int8.onnx small-decoder.int8.onnx; do curl -fsSL -o $M/whisper/$f $WH/$f; done
       - name: 固定翻譯與方位檢查
-        run: python tests/unit_ja.py
+        run: python tests/unit_ja.py && python tests/unit_ui.py
       - name: End-to-end test
         env: { LOCALAPPDATA: /home/runner }
         run: python tests/e2e.py /tmp/wavs
@@ -130,4 +130,4 @@ jobs:
             已經有 build 23 以上：只要下載 LiveSubtitle-Update.exe，執行就會自動更新。
             第一次安裝：
             Windows 10／11 64 位元。下載 LiveSubtitlePC.zip → 解壓縮 → 執行 LiveSubtitle.exe。
-            第一次使用請在程式內按「下載模型」（約 860MB）。中英日韓粵以外的語言另需多語言模型（約 375MB，選到該語言時再下載）。
+            第一次使用請按「下載並開始字幕」（約 1.9GB，只需一次）。中英日韓粵以外的語言另需多語言模型（約 375MB，選到該語言時再下載）。

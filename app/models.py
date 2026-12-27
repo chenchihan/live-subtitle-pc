@@ -110,7 +110,7 @@ class Downloader:
         if self.error:
             return f"下載失敗：{self.error}（再按一次會接續下載）"
         name, size = missing(self.cfg["lang"], self.cfg["source"], extras(self.cfg))
-        return f"尚未下載{name}（{size}），請按下載"
+        return f"尚未下載{name}（{size}）"
 
     def start(self, on_end=None):
         if self.running or all_ready(self.cfg["lang"], self.cfg["source"], extras(self.cfg)):

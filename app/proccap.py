@@ -14,21 +14,39 @@ from .paths import asset
 
 def audio_apps():
     """目前有開著音訊的程式名稱清單（由 proccap.exe list 列出，不用額外的 COM 套件）"""
-    names = []
+    return sorted({n for n, _ in _sessions()}, key=str.lower)
+
+
+def _sessions():
+    """[(程式名稱, 是否正在播放)]"""
+    found = {}
     try:
         out = subprocess.run([asset("proccap.exe"), "list"], capture_output=True, timeout=5,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.decode("utf-8", "ignore")
         for line in out.splitlines():
             if "\t" in line:
-                n = line.split("\t", 1)[1].strip()
-                if n and n.lower() not in ("audiodg.exe",) and n not in names:
-                    names.append(n)
+                _, n, *on = line.strip().split("\t")
+                if n and n.lower() != "audiodg.exe":
+                    found[n] = found.get(n, False) or on == ["1"]
     except Exception:
         pass
-    return sorted(names, key=str.lower)
+    return list(found.items())
 
 
 BROWSERS = ("chrome.exe", "msedge.exe", "brave.exe", "whale.exe", "opera.exe", "vivaldi.exe", "firefox.exe")
+PLAYERS = ("potplayermini64.exe", "potplayermini.exe", "potplayer64.exe", "potplayer.exe", "vlc.exe", "mpc-hc64.exe", "mpc-hc.exe",
+           "mpc-be64.exe", "mpv.exe", "kmplayer64.exe", "kmplayer.exe", "gom64.exe", "gom.exe", "microsoft.media.player.exe", "video.ui.exe")
+CALLS = ("discord.exe", "line.exe", "kakaotalk.exe", "zoom.exe", "ms-teams.exe", "teams.exe", "skype.exe")
+
+
+def pick_auto():
+    """自動決定要聽誰：正在播放的播放器 → 正在播放的瀏覽器 → 通話程式 → 開著的瀏覽器 → 整台電腦（空字串）。
+    遊戲不在名單裡，所以不會把遊戲音效拿去翻"""
+    on = {n.lower() for n, active in _sessions() if active}
+    for n in (*PLAYERS, *BROWSERS, *CALLS):
+        if n in on:
+            return n, True
+    return my_browser() or "", False
 
 
 def _ours(p) -> bool:
@@ -133,3 +151,59 @@ class ProcessCapture:
                 # 一開始就失敗：多半是 Windows 版本太舊（要 Win11 或 Win10 build 20348 以上）
                 return self._use_all(f"這台電腦不支援只聽單一程式（{err.splitlines()[-1] if err else '未知錯誤'}）")
             time.sleep(1)  # 程式關掉或重開：重新找
+
+
+class AutoCapture:
+    """自動選聲音來源；目前這個安靜下來、別的開始播放時自動換過去"""
+    EVERY = 4
+
+    def __init__(self, on_chunk, on_error=None):
+        self.on_chunk, self.on_error = on_chunk, on_error or (lambda m: None)
+        self.running = False
+        self.name = None        # 現在聽的程式；"" 是整台電腦
+        self.cap = None
+        self.loud = 0.0         # 最後一次有聲音的時間
+
+    def start(self):
+        self.running = True
+        threading.Thread(target=self._run, daemon=True, name="autocap").start()
+
+    def stop(self):
+        self.running = False
+        if self.cap:
+            self.cap.stop()
+
+    def _feed(self, x):
+        if len(x) and float(np.abs(x).max()) > 0.003:
+            self.loud = time.time()
+        self.on_chunk(x)
+
+    def _switch(self, name):
+        old, self.name = self.cap, name
+        if old:
+            old.stop()
+        self.cap = ProcessCapture(name, self._feed, self.on_error) if name else LoopbackCapture(self._feed, self.on_error)
+        self.loud = time.time()
+        if self.running:
+            self.cap.start()
+
+    def step(self):
+        """正在聽的程式還有聲音就不檢查，省 CPU"""
+        if self.name and (time.time() - self.loud < 3 or getattr(self.cap, "fallback", None)):
+            return
+        name, active = pick_auto()
+        if self.name is None or (name != self.name and active):
+            self._switch(name)
+
+    def _run(self):
+        while self.running:
+            try:
+                self.step()
+            except Exception as e:
+                self.on_error(f"自動選擇聲音來源失敗：{e}")
+            for _ in range(self.EVERY * 5):
+                if not self.running:
+                    break
+                time.sleep(0.2)
+        if self.cap:
+            self.cap.stop()

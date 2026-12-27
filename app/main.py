@@ -8,12 +8,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGroupBox,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
-                               QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider, QStyle, QTabWidget,
+                               QProgressBar, QPushButton, QScrollArea, QSlider, QStyle, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import glossary, hotkey, kspace, models, names, numfix, phrases, s2t, tabcap, transcript, webwin
+from . import glossary, hotkey, kspace, models, names, numfix, phrases, s2t, transcript, webwin
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper, saving
 from .proccap import BROWSERS
@@ -36,13 +36,11 @@ class NoWheel(QObject):
 
 class Bridge(QObject):
     """背景執行緒 → UI 執行緒"""
-    live = Signal(str, str, object)
-    final = Signal(str, str, bool, object)
+    live = Signal(str, str)
+    final = Signal(str, str, bool)
     notice = Signal(str)
     toggle = Signal()
     state = Signal()
-    tab_on = Signal(str)
-    tab_off = Signal()
 
 
 class Controller:
@@ -80,51 +78,14 @@ class Controller:
         self.downloader = models.Downloader(self.cfg)
         self.screen = None
         self._own = None  # 自己字幕的範圍（比例），給讀畫面排除
-        # 在瀏覽器分頁按「字」→ 自動開字幕、只聽那一頁；再按一次 → 回到原本的狀態
-        self.tab_mode = False
         self.win = None                # 專用瀏覽器視窗的程序
         self.win_mode = False
-        self.tab_title = ""
-        self._before_tab = False       # 按之前字幕是不是本來就開著
-        self.b.tab_on.connect(self._tab_on)
-        self.b.tab_off.connect(self._tab_off)
-        tabcap.refresh_extension()
-        self.tab = tabcap.TabServer(self._tab_feed, self.b.tab_on.emit, self.b.tab_off.emit)
-        self.tab.start()
+        self._before = False       # 按之前字幕是不是本來就開著
         self.own_timer = QTimer(interval=300, timeout=self._update_own)
         self.own_timer.start()
         threading.Thread(target=self._translate_worker, daemon=True).start()
         if self.cfg["hotkey"]:
             hotkey.start(lambda: self.b.toggle.emit())
-
-    # ---------- 瀏覽器單一分頁 ----------
-    def _tab_feed(self, x):
-        asr = self.asr
-        if self.tab_mode and asr:
-            asr.feed(x)
-
-    def _tab_on(self, title):
-        self.tab_title = title
-        if self.tab_mode and self.alive:  # 只是換分頁：引擎不用重開
-            if self.paused:
-                self.resume()
-            self.sub.notice(f"正在聽分頁：{title}")
-            self.b.state.emit()
-            return
-        self._before_tab = self.running
-        if self.alive:
-            self.stop()
-        self.tab_mode = True
-        self.start()
-        if not self.alive:  # 模型還沒下載
-            self.tab_mode = False
-
-    def _tab_off(self):
-        if not self.tab_mode:
-            return
-        self.stop()
-        if self._before_tab:
-            self.start()
 
     # ---------- 專用瀏覽器視窗 ----------
     def open_window(self, text):
@@ -137,7 +98,7 @@ class Controller:
                 return
         else:
             self.win = p
-            self._before_tab = self.running and not self.tab_mode
+            self._before = self.running
         if self.alive:
             self.stop()
         self.win_mode = True
@@ -150,11 +111,11 @@ class Controller:
             self.win = None
             if self.win_mode:
                 self.stop()
-                if self._before_tab:
+                if self._before:
                     self.start()
 
     def source(self):
-        return "audio" if self.tab_mode or self.win_mode else self.cfg["source"]
+        return "audio" if self.win_mode else self.cfg["source"]
 
     # ---------- 開關 ----------
     def toggle(self):
@@ -169,8 +130,7 @@ class Controller:
         if not models.all_ready(self.cfg["lang"], self.source()):
             self.panel.show_normal()
             name, size = models.missing(self.cfg["lang"], self.source())
-            msg = f"目前選的語言是「{LANG_LABEL[self.cfg['lang']]}」。\n請先在 ② 按「下載{name}」（{size}），下載完成後就能開字幕。"
-            QMessageBox.information(self.panel, APP_NAME, msg)
+            self.sub.notice(f"還沒下載{name}（{size}），請按「下載並開始字幕」")
             return
         self.sub.show()
         self.sub.notice("字幕啟動中…")
@@ -182,7 +142,7 @@ class Controller:
             self._gen += 1
             gen = self._gen
 
-        source, tab_mode = self.source(), self.tab_mode
+        source = self.source()
         win_pid = self.win.pid if self.win_mode and self.win else None
 
         def current():
@@ -222,11 +182,12 @@ class Controller:
                     if not adopt("asr", asr):
                         return
                     asr.start()
-                    if tab_mode:
-                        return  # 聲音由分頁送進來（finally 會更新畫面）
                     if win_pid:
                         from .proccap import ProcessCapture
                         cap = ProcessCapture("專用視窗", asr.feed, self.b.notice.emit, pid=win_pid)
+                    elif self.cfg.get("only_proc") == "auto":
+                        from .proccap import AutoCapture
+                        cap = AutoCapture(asr.feed, self.b.notice.emit)
                     elif self.cfg.get("only_proc"):
                         from .proccap import ProcessCapture
                         cap = ProcessCapture(self.cfg["only_proc"], asr.feed, self.b.notice.emit)
@@ -274,17 +235,17 @@ class Controller:
                     pass
         self.llm.stop()
         self.running = self.alive = self.paused = False
-        self.tab_mode = self.win_mode = False
+        self.win_mode = False
         self.log.end()
         self.sub.hide()
         self.b.state.emit()
 
     def restart(self):
-        tab, win = self.tab_mode, self.win_mode
+        win = self.win_mode
         self.stop()
 
         def go():
-            self.tab_mode, self.win_mode = tab, win
+            self.win_mode = win
             self.start()
         QTimer.singleShot(300, go)
 
@@ -300,16 +261,16 @@ class Controller:
                      (r[0] + r[2] - g.x()) / g.width(), (r[1] + r[3] - g.y()) / g.height())
 
     # ---------- 辨識 → 翻譯 ----------
-    def _on_live(self, text, tag, who=None):
+    def _on_live(self, text, tag):
         self.live_seq += 1
-        self.latest_live = (self.live_seq, text, tag, who)
+        self.latest_live = (self.live_seq, text, tag)
         self.tq.put(("live",))
 
-    def _on_final(self, text, tag, dur, who=None):
+    def _on_final(self, text, tag, dur):
         self.live_seq += 1
         self.latest_live = None
         self.utt += 1
-        self.tq.put(("final", text, tag, dur, who))
+        self.tq.put(("final", text, tag, dur))
 
     def _load_trans(self):
         try:
@@ -346,7 +307,7 @@ class Controller:
                     if time.time() < self._live_next:
                         continue  # 翻譯和休息各半，整句來的時候才不用等
                     self._live_done, utt, began = lv[0], self.utt, time.time()
-                    _, text, tag, who = lv
+                    _, text, tag = lv
                     tr = self.trans  # 先取一份，避免切換遊戲模式時中途被清掉
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
@@ -379,10 +340,10 @@ class Controller:
                     self._live_next = time.time() + min(1.5, time.time() - began)
                     # 同一句還沒講完就顯示（以前要求「沒有更新的半句」，電腦慢時會翻好又全部丟掉）
                     if utt == self.utt:
-                        self.b.live.emit("" if lang == "zh" else text, zh, who)
+                        self.b.live.emit("" if lang == "zh" else text, zh)
                         self._live_shown, self._live_len = True, len(zh)
                 else:
-                    _, text, tag, dur, who = job
+                    _, text, tag, dur = job
                     tr = self.trans
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
@@ -398,10 +359,10 @@ class Controller:
                     zh = one or (self.gem.translate(text, lang, 1.5 if self.cfg["video"] else 2.5 if self.llm.ok else 6) if lang != "zh" else None)
                     zh = clean(zh, [b for _, b in terms]) if zh else None
                     if zh is None and lang != "zh":
-                        def partial(t, o=text, w=who):  # 邊翻邊顯示，不用等整句
+                        def partial(t, o=text):  # 邊翻邊顯示，不用等整句
                             if self._live_shown and len(t) < self._live_len:
                                 return  # 畫面上已經有更長的半句：不要縮回去重新長
-                            self.b.live.emit(o, t, w)
+                            self.b.live.emit(o, t)
                             self._live_shown = True
                         behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 2  # 塞車時先用快的
                         zh = (None if behind else self.llm.translate(text, lang, terms, partial)) or self._nllb(tr, text, lang, terms)
@@ -414,7 +375,7 @@ class Controller:
                     orig = "" if lang == "zh" else text
                     # 前半句已經即時顯示過，長句才只播最後一段；沒顯示過就整句播完
                     if zh:
-                        self.b.final.emit(orig, zh, self._live_shown, who)
+                        self.b.final.emit(orig, zh, self._live_shown)
                     self._live_shown, self._live_len = False, 0
                     self.log.add(orig, zh, dur)
             except Exception as e:
@@ -444,6 +405,7 @@ class Panel(QWidget):
         super().__init__()
         self.c = c
         c.panel = self
+        self._auto_start = False
         cfg = c.cfg
         self.setWindowTitle(f"{APP_NAME} 電腦版 v{VERSION}{BUILD}")
         self.setWindowIcon(make_icon(True))
@@ -459,6 +421,9 @@ class Panel(QWidget):
             QPushButton#main{background:#E0A800;color:#1A1A1A;font-size:16px;font-weight:bold;padding:12px;border:none}
             QPushButton#main:hover{background:#F0B800}
             QLabel#hint{color:#8A8F96;font-size:12.5px}
+            QFrame#card{border:1px solid #ddd;border-radius:10px}
+            QPushButton#fold{background:transparent;border:none;text-align:left;font-weight:bold;color:#B07F00;padding:10px 6px 4px}
+            QPushButton#fold:hover{color:#E0A800}
         """)
         outer = QVBoxLayout(self)
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
@@ -472,107 +437,40 @@ class Panel(QWidget):
             l = QLabel(t, wordWrap=True, objectName="hint")
             return l
 
-        # ① 開始
-        g = QGroupBox("① 開始")
+        def section(title, opened=False):
+            """可以收合的區塊：平常不用動的設定先收起來"""
+            head = QPushButton(objectName="fold", checkable=True, checked=opened)
+            box = QFrame(objectName="card")
+            lay = QVBoxLayout(box)
+
+            def show(on):
+                box.setVisible(on)
+                head.setText(("▾  " if on else "▸  ") + title)
+            head.toggled.connect(show)
+            show(opened)
+            v.addWidget(head)
+            v.addWidget(box)
+            return lay
+
+        # 開始
+        g = QFrame(objectName="card")
         gl = QVBoxLayout(g)
         self.status = QLabel(wordWrap=True)
-        self.btn = QPushButton(objectName="main", clicked=c.toggle)
+        self.btn = QPushButton(objectName="main", clicked=self.main_click)
         self.stop_btn = QPushButton("完全停止（釋放記憶體）", clicked=c.stop)
         self.diag = hint("")
-        gl.addWidget(self.status)
-        gl.addWidget(self.diag)
-        gl.addWidget(self.btn)
-        gl.addWidget(self.stop_btn)
-        gl.addWidget(hint("快捷鍵：在任何程式按 <b>Ctrl + Alt + Z</b> 開／關字幕；也可以點右下角工作列的「字」圖示。\n"
-                          "字幕條可以用滑鼠拖曳位置。關掉這個視窗會縮到右下角，不會結束程式。"))
-        v.addWidget(g)
-
-        # ② 模型
-        g = QGroupBox("② 模型（第一次需要下載）")
-        gl = QVBoxLayout(g)
-        self.mlabel = QLabel(wordWrap=True)
+        self.mlabel = hint("")
         self.bar = QProgressBar()
-        self.dl_btn = QPushButton("下載模型（約 860MB）", clicked=self.download)
-        gl.addWidget(self.mlabel)
-        gl.addWidget(self.bar)
-        gl.addWidget(self.dl_btn)
-        gl.addWidget(hint("辨識：SenseVoice（中／英／日／韓／粵，自動判斷語言）；其他語言用 Whisper 多語言模型（選到才需要下載，約 375MB）；台語用 Breeze-ASR-26（選到才下載，約 1.6GB）。"
-                          "翻譯：Meta NLLB-200（可選用騰訊 Hy-MT2）。全部在電腦上執行，不上傳、不限次數。下載中斷再按一次會接續。"))
+        self.dl_btn = QPushButton("下載模型", clicked=self.download)
+        for w in (self.status, self.diag, self.btn, self.mlabel, self.bar, self.dl_btn, self.stop_btn):
+            gl.addWidget(w)
+        gl.addWidget(hint("在任何程式按 <b>Ctrl + Alt + Z</b> 開／關字幕。字幕條可以用滑鼠拖曳；關掉這個視窗會縮到右下角的「字」圖示。"))
         v.addWidget(g)
 
-        # ③ 語言
-        g = QGroupBox("③ 影片語言")
+        # 平常只需要選語言
+        g = QFrame(objectName="card")
         gl = QVBoxLayout(g)
-        src = self.src = QComboBox()
-        srcs = [("audio", "字幕來源：聽聲音（影片沒有字幕時用）"), ("screen", "字幕來源：讀畫面字幕（影片本身有字幕時用，最準）")]
-        for k, t in srcs:
-            src.addItem(t, k)
-        src.setCurrentIndex(0 if cfg["source"] == "audio" else 1)
-        gl.addWidget(src)
-        vid = QCheckBox("看影片低延遲（多用 CPU，玩遊戲時關掉）", checked=cfg["video"])
-        vid.toggled.connect(lambda x: self.set_eco(x, "video"))
-        gl.addWidget(vid)
-        self.scr_box = QWidget()
-        sl = QVBoxLayout(self.scr_box)
-        sl.setContentsMargins(0, 0, 0, 0)
-        auto = QCheckBox("自動找字幕位置（推薦）", checked=cfg["region_auto"])
-        auto.toggled.connect(lambda x: self.set_restart("region_auto", x))
-        sl.addWidget(auto)
-        row = QHBoxLayout()
-        row.addWidget(QPushButton("手動框選字幕範圍（3 秒後出現）", clicked=self.pick_region))
-        row.addWidget(QPushButton("清除手動範圍", clicked=lambda: (cfg.set("region", None), self.relock())))
-        sl.addLayout(row)
-        self.scr_status = hint("")
-        sl.addWidget(hint("讀影片上原本的字幕（YouTube CC、遊戲字幕）再翻成繁中，講話再快也不怕。"
-                          "自動模式會找畫面上「一直在換、左右置中」的字，1～3 句後鎖定。找不準再手動框。"
-                          "記得把翻譯字幕拖到不會蓋住原字幕的地方。第一次會自動下載文字辨識模型（約 20MB）。"))
-        sl.addWidget(self.scr_status)
-        gl.addWidget(self.scr_box)
-        self.scr_box.setVisible(cfg["source"] == "screen")
-        # 只聽某個程式（例如邊聽音樂邊看影集，只翻其中一個）
-        self.app_box = QWidget()
-        al = QVBoxLayout(self.app_box)
-        al.setContentsMargins(0, 0, 0, 0)
-        row2 = QHBoxLayout()
-        self.app_pick = QComboBox()
-        self.app_pick.setMinimumWidth(260)
-        # 可以直接打字搜尋（例如打 chrome、spotify），清單會篩出含這幾個字的程式
-        self.app_pick.setEditable(True)
-        self.app_pick.setInsertPolicy(QComboBox.NoInsert)
-        self.app_pick.lineEdit().setPlaceholderText("打字搜尋程式，例如 chrome")
-        comp = self.app_pick.completer()
-        comp.setFilterMode(Qt.MatchContains)
-        comp.setCompletionMode(comp.CompletionMode.PopupCompletion)
-        comp.setCaseSensitivity(Qt.CaseInsensitive)
-        row2.addWidget(self.app_pick)
-        row2.addWidget(QPushButton("重新整理", clicked=self.fill_apps))
-        al.addLayout(row2)
-        al.addWidget(QPushButton("聽我平常的瀏覽器（不用登入）", clicked=self.listen_browser))
-        al.addWidget(hint("直接翻你現在開著的 Chrome／Edge，例如已經登入的 Discord 網頁。會聽到裡面所有分頁的聲音，"
-                          "其他分頁不要播聲音，或在分頁上按右鍵選「將網站設為靜音」。"))
-        row3 = QHBoxLayout()
-        self.url = QLineEdit()
-        self.url.setPlaceholderText("貼上網址（留空＝YouTube）")
-        self.url.returnPressed.connect(self.open_window)
-        row3.addWidget(self.url, 1)
-        row3.addWidget(QPushButton("另開視窗翻", clicked=self.open_window))
-        al.addLayout(row3)
-        al.addWidget(hint("另開獨立視窗，只聽那一頁，關掉就停止。它沒有你平常的登入，需要登入的網站第一次要重新登入。"))
-        al.addWidget(hint("選「整台電腦」就是全部聲音都翻。選某個程式就只翻它的聲音（例如只翻 Chrome，不翻 Spotify 的音樂）。"
-                          "清單是目前有開著聲音的程式，找不到就先讓它播放再按「重新整理」。"
-                          "需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改回整台電腦。"
-                          ""))
-        self.app_pick.activated.connect(
-            lambda i: i >= 0 and self.set_restart("only_proc", self.app_pick.itemData(i) or ""))
-        self.app_pick.completer().activated[str].connect(self._app_from_text)
-        self.app_pick.lineEdit().returnPressed.connect(lambda: self._app_from_text(self.app_pick.currentText()))
-        self.fill_apps()
-        gl.addWidget(self.app_box)
-        self.app_box.setVisible(cfg["source"] == "audio")
-        src.currentIndexChanged.connect(lambda i: (self.set_restart("source", srcs[i][0]),
-                                                   self.scr_box.setVisible(srcs[i][0] == "screen"),
-                                                   self.app_box.setVisible(srcs[i][0] == "audio"),
-                                                   self.lang_note(), self.refresh_model()))
+        gl.addWidget(QLabel("聽到的語言"))
         lang = QComboBox()
         keys = list(LANGS)
         for k in keys:
@@ -582,67 +480,44 @@ class Panel(QWidget):
         lang.currentIndexChanged.connect(lambda i: (self.set_restart("lang", keys[i]), self.lang_note(), self.refresh_model()))
         gl.addWidget(lang)
         gl.addWidget(self.lang_hint)
-        gem = QCheckBox("Gemini 輔助翻譯（翻得比較通順自然）", checked=cfg["gemini_tr"])
-        gem_box = QWidget()
-        gb = QVBoxLayout(gem_box)
-        gb.setContentsMargins(0, 0, 0, 0)
-        key = QLineEdit(cfg["gemini_key"])
-        key.setEchoMode(QLineEdit.Password)
-        key.setPlaceholderText("Gemini API Key（到 aistudio.google.com 免費申請）")
-        key.textChanged.connect(lambda t: cfg.set("gemini_key", t.strip()))
-        mdl = QLineEdit(cfg["gemini_model"])
-        mdl.setPlaceholderText("模型名稱")
-        mdl.textChanged.connect(lambda t: cfg.set("gemini_model", t.strip()))
-        gb.addWidget(key)
-        gb.addWidget(mdl)
-        gb.addWidget(hint("辨識照樣在電腦上做，只把辨識好的「一句文字」送給 Gemini 翻譯，不送聲音、額度很省。"
-                          "講到一半的字幕先用電腦翻譯，整句講完再換成 Gemini 的版本；常用句和重複的句子不會送出。額度用完會自動換 Gemma 4（同一把金鑰），再不行才用電腦翻譯。免費版送出的文字，Google 可能用來改進產品。"))
-        gem_box.setVisible(cfg["gemini_tr"])
-        gem.toggled.connect(lambda x: (cfg.set("gemini_tr", x), gem_box.setVisible(x)))
-        gl.addWidget(QPushButton("自訂詞庫（固定人名、王名、遊戲用語的翻法）", clicked=self.edit_glossary))
-        hq = QCheckBox("韓文高精準辨識（很吃 CPU，通常不需要）", checked=cfg["ko_hq"])
-        mt = QCheckBox("改用 Hy-MT2 翻譯（較準，需下載 1.1GB）", checked=cfg["hymt"])
-        mt.toggled.connect(lambda x: (self.set_restart("hymt", x), self.refresh_model()))
-        gl.addWidget(mt)
-        gl.addWidget(hint("Gemini 額度用完時由它接手，語意最接近 Gemini。會多用約 2GB 記憶體。"))
-        col = QCheckBox("不同聲線用不同顏色", checked=cfg["spk_color"])
-        col.toggled.connect(lambda x: self.set_restart("spk_color", x))
-        gl.addWidget(col)
-        spk = QCheckBox("不同人接著講話時自動拆句", checked=cfg["split_spk"])
-        spk.toggled.connect(lambda x: self.set_restart("split_spk", x))
-        gl.addWidget(spk)
-        hq.toggled.connect(lambda x: (self.set_restart("ko_hq", x), self.lang_note(), self.refresh_model()))
-        gl.addWidget(hq)
-        gl.addWidget(gem)
-        gl.addWidget(gem_box)
-        gl.addWidget(QPushButton("進階：用擴充功能翻平常的分頁", clicked=self.install_ext))
-        gl.addWidget(hint("想更準的小技巧：① 韓國人的 Discord 或直播請選「韓文」，短句才不會被聽成日文；日文影片或日本人的語音請選「日文」；其他用「自動偵測」；"
-                          "② 影片有 CC 字幕時改用「讀畫面字幕」；③ 打開 Gemini 輔助翻譯。"))
-        self.lang_note()
+        game = QCheckBox("遊戲模式（省 CPU，讓遊戲優先，字幕稍慢）", checked=not cfg["video"])
+        game.toggled.connect(lambda x: self.set_video(not x))
+        gl.addWidget(game)
         v.addWidget(g)
 
-        # ④ 字幕樣式
-        g = QGroupBox("④ 字幕樣式")
-        gl = QVBoxLayout(g)
+        # 字幕紀錄
+        gl = section("字幕紀錄", True)
+        rec = QCheckBox("自動記錄字幕（原文＋繁中，可匯出 TXT／SRT）", checked=cfg["record"])
+        rec.toggled.connect(lambda x: cfg.set("record", x))
+        gl.addWidget(rec)
+        self.tlist = QListWidget()
+        self.tlist.setMaximumHeight(80)
+        self.tlist.currentRowChanged.connect(lambda _: self.show_lines(True))
+        gl.addWidget(self.tlist)
+        self.tabs = QTabWidget()
+        self.pages = []
+        for name in ("翻譯", "原文"):
+            page = QPlainTextEdit(readOnly=True)
+            page.setMinimumHeight(200)
+            self.tabs.addTab(page, name)
+            self.pages.append(page)
+        self._shown = None  # 目前顯示的（檔案, 大小）
+        gl.addWidget(self.tabs)
+        row = QHBoxLayout()
+        for t, k in (("存 TXT", "txt"), ("存 SRT 雙語", "srt2"), ("存 SRT 中文", "srt1")):
+            row.addWidget(QPushButton(t, clicked=lambda _=False, k=k: self.export(k)))
+        gl.addLayout(row)
+        gl.addWidget(QPushButton("打開匯出資料夾", clicked=lambda: (EXPORT_DIR.mkdir(parents=True, exist_ok=True),
+                                                                 os.startfile(str(EXPORT_DIR)))))
+
+        # 字幕樣式
+        gl = section("字幕樣式")
         bi = QCheckBox("中文＋原文雙語同步（原文在上，中文在下）", checked=cfg["bilingual"])
         bi.toggled.connect(lambda x: (cfg.set("bilingual", x), self.preview()))
         gl.addWidget(bi)
-        gl.addWidget(QLabel("字幕更新方式"))
-        mode = QComboBox()
-        modes = [("smooth", "平穩（推薦）：約 1.5 秒更新、字幕框不縮放"), ("fast", "最快：每 0.6 秒更新"),
-                 ("stable", "講完一句才顯示：最不晃眼")]
-        for k, t in modes:
-            mode.addItem(t, k)
-        mode.setCurrentIndex([k for k, _ in modes].index(cfg["live_mode"]))
-        mode.currentIndexChanged.connect(lambda i: cfg.set("live_mode", modes[i][0]))
-        gl.addWidget(mode)
-        eco = QCheckBox("遊戲模式（省 CPU、讓遊戲優先，字幕會稍慢）", checked=cfg.get("eco", True))
-        eco.toggled.connect(self.set_eco)
-        gl.addWidget(eco)
-        gl.addWidget(QLabel("字型"))
         font = QComboBox()
         for name, _, _ in FONTS:
-            font.addItem(name)
+            font.addItem("字型：" + name)
         font.setCurrentIndex(cfg["font"])
         font.currentIndexChanged.connect(lambda i: (cfg.set("font", i), self.restyle()))
         gl.addWidget(font)
@@ -655,43 +530,112 @@ class Panel(QWidget):
         row.addWidget(QPushButton("預覽字幕樣式", clicked=self.preview))
         row.addWidget(QPushButton("字幕位置重設", clicked=self.reset_pos))
         gl.addLayout(row)
-        v.addWidget(g)
 
-        # ⑤ 字幕紀錄
-        g = QGroupBox("⑤ 字幕紀錄")
-        gl = QVBoxLayout(g)
-        rec = QCheckBox("自動記錄字幕（原文＋繁中，可匯出 TXT／SRT）", checked=cfg["record"])
-        rec.toggled.connect(lambda x: cfg.set("record", x))
-        gl.addWidget(rec)
-        self.tlist = QListWidget()
-        self.tlist.setMaximumHeight(80)
-        self.tlist.currentRowChanged.connect(lambda _: self.show_lines(True))
-        gl.addWidget(self.tlist)
-        self.tabs = QTabWidget()
-        self.pages = []
-        for name in ("翻譯", "原文"):
-            page = QPlainTextEdit(readOnly=True)
-            page.setMinimumHeight(220)
-            self.tabs.addTab(page, name)
-            self.pages.append(page)
-        self._shown = None  # 目前顯示的（檔案, 大小）
-        gl.addWidget(self.tabs)
+        # 更多設定
+        gl = section("更多設定（平常不用動）")
+        gl.addWidget(QPushButton("自訂詞庫（固定人名、王名、遊戲用語的翻法）", clicked=self.edit_glossary))
+        gl.addWidget(QLabel("字幕來源"))
+        src = self.src = QComboBox()
+        srcs = [("audio", "聽聲音"), ("screen", "讀畫面字幕（影片本身有字幕時用，最準）")]
+        for k, t in srcs:
+            src.addItem(t, k)
+        src.setCurrentIndex(0 if cfg["source"] == "audio" else 1)
+        gl.addWidget(src)
+        self.scr_box = QWidget()
+        sl = QVBoxLayout(self.scr_box)
+        sl.setContentsMargins(0, 0, 0, 0)
+        auto = QCheckBox("自動找字幕位置（推薦）", checked=cfg["region_auto"])
+        auto.toggled.connect(lambda x: self.set_restart("region_auto", x))
+        sl.addWidget(auto)
         row = QHBoxLayout()
-        for t, k in (("存 TXT", "txt"), ("存 SRT 雙語", "srt2"), ("存 SRT 中文", "srt1")):
-            row.addWidget(QPushButton(t, clicked=lambda _=False, k=k: self.export(k)))
-        gl.addLayout(row)
-        gl.addWidget(QPushButton("打開匯出資料夾", clicked=lambda: (EXPORT_DIR.mkdir(parents=True, exist_ok=True),
-                                                                 os.startfile(str(EXPORT_DIR)))))
-        gl.addWidget(hint("存到「文件 → 即時繁中字幕」。時間從開始字幕起算，SRT 搭配原影片時可能需在播放器調整延遲。"))
-        v.addWidget(g)
+        row.addWidget(QPushButton("手動框選（3 秒後出現）", clicked=self.pick_region))
+        row.addWidget(QPushButton("清除手動範圍", clicked=lambda: (cfg.set("region", None), self.relock())))
+        sl.addLayout(row)
+        self.scr_status = hint("")
+        sl.addWidget(hint("讀影片上原本的字幕再翻成繁中，1～3 句後會自動鎖定位置，找不準再手動框。"
+                          "翻譯字幕請拖到不會蓋住原字幕的地方。第一次會自動下載文字辨識模型（約 20MB）。"))
+        sl.addWidget(self.scr_status)
+        gl.addWidget(self.scr_box)
+        self.scr_box.setVisible(cfg["source"] == "screen")
+        self.app_box = QWidget()
+        al = QVBoxLayout(self.app_box)
+        al.setContentsMargins(0, 0, 0, 0)
+        row2 = QHBoxLayout()
+        self.app_pick = QComboBox()
+        self.app_pick.setMinimumWidth(240)
+        # 可以直接打字搜尋（例如打 chrome、spotify），清單會篩出含這幾個字的程式
+        self.app_pick.setEditable(True)
+        self.app_pick.setInsertPolicy(QComboBox.NoInsert)
+        self.app_pick.lineEdit().setPlaceholderText("打字搜尋程式，例如 chrome")
+        comp = self.app_pick.completer()
+        comp.setFilterMode(Qt.MatchContains)
+        comp.setCompletionMode(comp.CompletionMode.PopupCompletion)
+        comp.setCaseSensitivity(Qt.CaseInsensitive)
+        row2.addWidget(self.app_pick, 1)
+        row2.addWidget(QPushButton("重新整理", clicked=self.fill_apps))
+        al.addLayout(row2)
+        al.addWidget(hint("「自動」會聽正在播放的影片播放器或你平常的瀏覽器（已登入的就能用），不會聽遊戲；都沒開時才聽整台電腦。"
+                          "瀏覽器裡所有分頁的聲音都會聽到，不想翻的分頁先靜音。抓錯時再從清單指定程式。"))
+        row3 = QHBoxLayout()
+        self.url = QLineEdit()
+        self.url.setPlaceholderText("只想翻一個網頁：貼上網址")
+        self.url.returnPressed.connect(self.open_window)
+        row3.addWidget(self.url, 1)
+        row3.addWidget(QPushButton("另開視窗翻", clicked=self.open_window))
+        al.addLayout(row3)
+        al.addWidget(hint("另開的視窗沒有你平常的登入，需要登入的網站第一次要重新登入。"))
+        self.app_pick.activated.connect(
+            lambda i: i >= 0 and self.set_restart("only_proc", self.app_pick.itemData(i) or ""))
+        self.app_pick.completer().activated[str].connect(self._app_from_text)
+        self.app_pick.lineEdit().returnPressed.connect(lambda: self._app_from_text(self.app_pick.currentText()))
+        self.fill_apps()
+        gl.addWidget(self.app_box)
+        self.app_box.setVisible(cfg["source"] == "audio")
+        src.currentIndexChanged.connect(lambda i: (self.set_restart("source", srcs[i][0]),
+                                                   self.scr_box.setVisible(srcs[i][0] == "screen"),
+                                                   self.app_box.setVisible(srcs[i][0] == "audio"),
+                                                   self.lang_note(), self.refresh_model()))
+        gl.addWidget(QLabel("字幕更新方式"))
+        mode = QComboBox()
+        modes = [("stable", "講完一句才顯示（預設）"), ("smooth", "邊講邊顯示：約 1.5 秒更新"), ("fast", "邊講邊顯示：每 0.6 秒更新")]
+        for k, t in modes:
+            mode.addItem(t, k)
+        mode.setCurrentIndex([k for k, _ in modes].index(cfg["live_mode"]))
+        mode.currentIndexChanged.connect(lambda i: cfg.set("live_mode", modes[i][0]))
+        gl.addWidget(mode)
+        spk = QCheckBox("不同人接著講話時自動拆句", checked=cfg["split_spk"])
+        spk.toggled.connect(lambda x: self.set_restart("split_spk", x))
+        gl.addWidget(spk)
+        hq = QCheckBox("韓文高精準辨識（很吃 CPU，通常不需要）", checked=cfg["ko_hq"])
+        hq.toggled.connect(lambda x: (self.set_restart("ko_hq", x), self.lang_note(), self.refresh_model()))
+        gl.addWidget(hq)
+        gem = QCheckBox("Gemini 輔助翻譯（要自己申請免費金鑰）", checked=cfg["gemini_tr"])
+        gem_box = QWidget()
+        gb = QVBoxLayout(gem_box)
+        gb.setContentsMargins(0, 0, 0, 0)
+        key = QLineEdit(cfg["gemini_key"])
+        key.setEchoMode(QLineEdit.Password)
+        key.setPlaceholderText("Gemini API Key（到 aistudio.google.com 免費申請）")
+        key.textChanged.connect(lambda t: cfg.set("gemini_key", t.strip()))
+        mdl = QLineEdit(cfg["gemini_model"])
+        mdl.setPlaceholderText("模型名稱")
+        mdl.textChanged.connect(lambda t: cfg.set("gemini_model", t.strip()))
+        gb.addWidget(key)
+        gb.addWidget(mdl)
+        gb.addWidget(hint("只送出辨識好的文字，不送聲音。額度用完會自動換 Gemma 4，再不行就用電腦上的翻譯。"
+                          "免費版送出的文字，Google 可能用來改進產品。"))
+        gem_box.setVisible(cfg["gemini_tr"])
+        gem.toggled.connect(lambda x: (cfg.set("gemini_tr", x), gem_box.setVisible(x)))
+        gl.addWidget(gem)
+        gl.addWidget(gem_box)
+        self.lang_note()
 
-        g = QGroupBox("說明")
-        gl = QVBoxLayout(g)
-        gl.addWidget(hint("• 抓的是「電腦正在播放的聲音」：瀏覽器、PotPlayer、VLC、LINE 通話、遊戲都可以。\n"
-                          "• 有些串流平台的影片聲音照樣會被抓到，但請尊重各平台使用規範。\n"
-                          "• 遊戲請用「無邊框視窗」模式，獨佔全螢幕時字幕可能被蓋住。\n"
-                          f"• GPLv3 開源｜簡繁字典 OpenCC｜辨識 SenseVoice｜翻譯 NLLB-200（CC-BY-NC，限非商業使用）"))
-        v.addWidget(g)
+        gl = section("說明")
+        gl.addWidget(hint("• 遊戲請用「無邊框視窗」模式，獨佔全螢幕時字幕可能被蓋住。\n"
+                          "• 只聽單一程式需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改聽整台電腦。\n"
+                          "• 匯出的字幕存在「文件 → 即時繁中字幕」，時間從開始字幕起算。\n"
+                          "• 辨識和翻譯都在電腦上執行，不上傳、不限次數（Gemini 除外）。\n"
+                          "• GPLv3 開源｜原作者 steve19860004｜簡繁字典 OpenCC｜辨識 SenseVoice｜翻譯 Hy-MT2、NLLB-200（CC-BY-NC，限非商業使用）"))
         v.addStretch(1)
 
         # 不同電腦的字型、縮放比例不一樣：視窗至少要放得下最寬的一行，右邊才不會被切掉
@@ -706,7 +650,7 @@ class Panel(QWidget):
         # 工作列圖示
         self.tray = QSystemTrayIcon(make_icon(False), self)
         m = QMenu()
-        self.act_toggle = QAction("開始字幕", self, triggered=c.toggle)
+        self.act_toggle = QAction("開始字幕", self, triggered=self.main_click)
         m.addAction(self.act_toggle)
         m.addAction(QAction("設定", self, triggered=self.show_normal))
         m.addSeparator()
@@ -746,12 +690,22 @@ class Panel(QWidget):
         row.addWidget(s, 1)
         return row
 
-    def set_eco(self, on, key="eco"):
-        self.c.cfg.set(key, on)
+    def set_video(self, on):
+        self.c.cfg.set("video", on)
         apply_priority(self.c.cfg)
         self.c.trans = None  # 翻譯模型要用新的執行緒數重新載入
         if self.c.alive:
             self.c.restart()
+
+    def main_click(self):
+        """還沒下載就下載，必要的模型好了自動開始；下載好了就是開／關字幕"""
+        c = self.c
+        if c.alive or models.all_ready(c.cfg["lang"], c.cfg["source"]):
+            c.toggle()
+        else:
+            self._auto_start = True
+            self.download()
+            self.refresh()
 
     def set_restart(self, k, v):
         self.c.cfg.set(k, v)
@@ -775,52 +729,21 @@ class Panel(QWidget):
         cur = self.c.cfg.get("only_proc", "")
         self.app_pick.blockSignals(True)
         self.app_pick.clear()
-        self.app_pick.addItem("要聽的聲音：整台電腦（全部）", "")
+        self.app_pick.addItem("自動（播放器或瀏覽器，推薦）", "auto")
+        self.app_pick.addItem("整台電腦（全部，包含遊戲）", "")
         names = audio_apps()
-        if cur and cur not in names:
+        if cur and cur != "auto" and cur not in names:
             names.insert(0, cur)
         for n in names:
             self.app_pick.addItem(f"只聽：{n}", n)
         self.app_pick.setCurrentIndex(max(0, self.app_pick.findData(cur)))
         self.app_pick.blockSignals(False)
 
-    def listen_browser(self):
-        from .proccap import my_browser
-        name = my_browser()
-        if not name:
-            QMessageBox.information(self, APP_NAME, "沒有找到開著的瀏覽器，請先打開 Chrome 或 Edge。")
-            return
-        c = self.c
-        self.src.setCurrentIndex(0)
-        c.cfg.set("source", "audio")
-        c.cfg.set("only_proc", name)
-        self.fill_apps()
-        if c.alive:
-            c.stop()
-        QTimer.singleShot(300, c.start)
-
     def open_window(self):
         try:
             self.c.open_window(self.url.text())
         except Exception as e:
             QMessageBox.warning(self, APP_NAME, f"無法開啟專用視窗：{e}")
-
-    def install_ext(self):
-        try:
-            path = tabcap.export_extension()
-        except OSError as e:
-            QMessageBox.warning(self, APP_NAME, f"無法建立擴充功能資料夾：{e}")
-            return
-        QApplication.clipboard().setText(str(path))
-        QMessageBox.information(self, APP_NAME, (
-            "只要裝一次：\n\n"
-            "1. Chrome 網址列輸入 chrome://extensions（Edge 是 edge://extensions）\n"
-            "2. 打開右上角的「開發人員模式」\n"
-            "3. 按「載入未封裝項目」，在資料夾欄位貼上路徑（已經幫你複製好）：\n"
-            f"{path}\n"
-            "4. 按瀏覽器右上角的拼圖圖示，把「字」釘選出來\n\n"
-            "使用：只要這個程式開著，到要翻的分頁按一下「字」，字幕就會自動開始，只聽那一頁。"
-            "再按一次停止，在別的分頁按就會換過去。"))
 
     def edit_glossary(self):
         cfg = self.c.cfg
@@ -866,14 +789,14 @@ class Panel(QWidget):
                                    "「自動偵測」時拉丁字母一律當英文，看法文、西班牙文等請直接選該語言。")
         elif self.c.cfg["lang"] == "nan":
             self.lang_hint.setText("台語用聯發科 Breeze-ASR-26 模型，聽台語直接寫成中文字（夾雜華語也可以）。"
-                                   "模型較大，講完一句才出字，建議 8 核心以上的電腦；第一次要在 ② 下載約 1.6GB。準確度約七成，俗語、人名可能寫錯。")
+                                   "模型較大，講完一句才出字，建議 8 核心以上的電腦；第一次要下載約 1.6GB。準確度約七成，俗語、人名可能寫錯。")
         elif need_whisper(self.c.cfg["lang"]):
-            self.lang_hint.setText("這個語言用 Whisper 多語言模型（約 99 種語言），比較慢，講完一句才出字。第一次要在 ② 下載約 375MB。")
+            self.lang_hint.setText("這個語言用 Whisper 多語言模型（約 99 種語言），比較慢，講完一句才出字。第一次要下載約 375MB。")
         elif self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
             self.lang_hint.setText("邊講邊出字用 SenseVoice，整句講完改用較準的 Qwen3-ASR。整句英文或中文也會自動分辨。"
-                                   "要在 ② 下載約 940MB，還沒下載時先用一般模型；遊戲變卡就把下面的「韓文高精準辨識」關掉。")
+                                   "要下載約 940MB，還沒下載時先用一般模型；遊戲變卡就到「更多設定」把「韓文高精準辨識」關掉。")
         else:
-            self.lang_hint.setText(("選「韓文」時，整句中文、英文也會自動分辨，而且不會把短句誤聽成日文。" if self.c.cfg["lang"] == "ko" else "選「日文」時，短句比「自動偵測」不容易聽錯。日文建議到 ② 開啟高品質翻譯（Hy-MT2），語意會準很多。" if self.c.cfg["lang"] == "ja" else "") + "中英日韓粵用 SenseVoice，快、可以邊講邊出字。其他語言請在選單選擇，或選「自動偵測（全部語言）」。")
+            self.lang_hint.setText(("選「韓文」時，整句中文、英文也會自動分辨，而且不會把短句誤聽成日文。" if self.c.cfg["lang"] == "ko" else "選「日文」時，短句比「自動偵測」不容易聽錯。" if self.c.cfg["lang"] == "ja" else "聽韓國人講話請選「韓文」，看日文請選「日文」，短句會準很多。" if self.c.cfg["lang"] == "auto" else ""))
 
     def restyle(self):
         self.c.sub.restyle()
@@ -899,11 +822,14 @@ class Panel(QWidget):
         c, a = self.c, self.c.asr
         out = []
         if c.running and a:
-            out.append("聲音：" + ("有收到" if a.level > 0.003 else "沒有（網頁沒放出聲音：在網頁按 F5 重新整理，或檢查網站的輸出裝置）" if c.win_mode or (c.cfg["only_proc"] or "") in BROWSERS else "沒有（播放看看；或來源選錯程式）"))
+            listening = getattr(c.cap, "name", None) or c.cfg["only_proc"]
+            if c.cfg["only_proc"] == "auto" and c.cap and not c.win_mode:
+                out.append("聽：" + (getattr(c.cap, "name", None) or "整台電腦"))
+            out.append("聲音：" + ("有收到" if a.level > 0.003 else "沒有（網頁沒放出聲音：在網頁按 F5 重新整理，或檢查網站的輸出裝置）" if c.win_mode or listening in BROWSERS else "沒有（播放看看；或來源選錯程式）"))
             out.append(f"已辨識 {a.count} 句")
             if self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
                 out.append("韓文高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
-        if c.running and c.cfg["hymt"] and c.cfg["lang"] not in ("zh", "yue", "nan"):
+        if c.running and c.cfg["lang"] not in ("zh", "yue", "nan"):
             out.append("高品質翻譯：" + (f"使用中（約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if models.ready("hymt") and not c.llm.failed else "還沒下載，先用一般翻譯" if not models.ready("hymt") else "無法使用"))
         if c.running and c.gem.enabled():
             out.append("Gemini：" + c.gem.status())
@@ -917,30 +843,50 @@ class Panel(QWidget):
         self.mlabel.setText(d.text())
         if self.c.screen:
             self.scr_status.setText("狀態：" + self.c.screen.status)
-        ready = models.all_ready(self.c.cfg["lang"], self.c.cfg["source"], models.extras(self.c.cfg))
-        name, size = models.missing(self.c.cfg["lang"], self.c.cfg["source"], models.extras(self.c.cfg))
-        self.dl_btn.setText(f"下載{name}（{size}）")
-        self.dl_btn.setVisible(not ready)
-        self.dl_btn.setEnabled(not d.running)
+        cfg = self.c.cfg
+        base = models.all_ready(cfg["lang"], cfg["source"])
+        full = models.all_ready(cfg["lang"], cfg["source"], models.extras(cfg))
+        self.mlabel.setVisible(not full and (d.running or bool(d.error)))
+        if base and not full and not d.running:  # 主要的模型有了，只差加強用的：不擋使用
+            name, size = models.missing(cfg["lang"], cfg["source"], models.extras(cfg))
+            self.dl_btn.setText(f"補下載{name}（{size}，翻譯會更準）")
+        self.dl_btn.setVisible(base and not full and not d.running)
         self.bar.setVisible(d.running)
         if d.total:
             self.bar.setMaximum(100)
             self.bar.setValue(int(d.done * 100 / d.total))
+        if self._auto_start and base:  # 必要的模型好了就先開始，其餘的繼續在背景下載
+            self._auto_start = False
+            if not self.c.alive:
+                self.c.start()
+        if (base, d.running) != getattr(self, "_seen_dl", None):
+            self._seen_dl = base, d.running
+            self.refresh()
 
     def refresh(self):
         c = self.c
         if c.running:
-            where = f"，只聽分頁：{c.tab_title}" if c.tab_mode else "，只聽專用視窗" if c.win_mode else ""
+            where = "，只聽專用視窗" if c.win_mode else ""
             self.status.setText(f"● 字幕執行中（{LANG_LABEL[c.cfg['lang']]} → 繁中{where}）")
             self.btn.setText("暫停字幕（Ctrl+Alt+Z）")
         elif c.alive:
             self.status.setText("● 字幕暫停中")
             self.btn.setText("繼續字幕（Ctrl+Alt+Z）")
         else:
-            self.status.setText("字幕未開啟")
-            self.btn.setText("開始上字幕（Ctrl+Alt+Z）")
+            cfg, d = c.cfg, c.downloader
+            if models.all_ready(cfg["lang"], cfg["source"]):
+                self.status.setText("字幕未開啟")
+                self.btn.setText("開始上字幕（Ctrl+Alt+Z）")
+            elif d.running:
+                self.status.setText("正在下載模型，好了會自動開始字幕")
+                self.btn.setText("下載中…")
+            else:
+                self.status.setText("第一次使用：按一下就會下載好所有需要的模型，然後自動開始")
+                self.btn.setText(f"下載並開始字幕（{models.missing(cfg['lang'], cfg['source'], models.extras(cfg))[1]}）")
+        self.btn.setEnabled(c.alive or not c.downloader.running or models.all_ready(c.cfg["lang"], c.cfg["source"]))
         self.stop_btn.setVisible(c.alive)
         self.act_toggle.setText(self.btn.text())
+        self.act_toggle.setEnabled(self.btn.isEnabled())
         self.tray.setIcon(make_icon(c.running))
         self.reload_list()
 

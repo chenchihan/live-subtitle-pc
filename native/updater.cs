@@ -151,10 +151,16 @@ static class Updater
             try
             {
                 CloseApp(dir);
+                int same = 0;
                 foreach (ZipArchiveEntry e in z.Entries)
                 {
                     string rel = e.FullName.Replace('/', '\\'), dst = Path.GetFullPath(Path.Combine(dir, rel)), old = Path.Combine(bak, rel);
                     if (e.Name == "" || !dst.StartsWith(Path.GetFullPath(dir).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) continue;
+                    byte[] data;
+                    using (Stream i = e.Open()) using (MemoryStream m = new MemoryStream()) { i.CopyTo(m); data = m.ToArray(); }
+                    if (data.Length != e.Length) throw new IOException("更新檔不完整");
+                    // 內容一樣的檔案直接略過，只動有改過的
+                    if (File.Exists(dst) && new FileInfo(dst).Length == data.Length && File.ReadAllBytes(dst).SequenceEqual(data)) { same++; continue; }
                     Directory.CreateDirectory(Path.GetDirectoryName(dst));
                     if (File.Exists(dst))
                     {
@@ -162,11 +168,9 @@ static class Updater
                         Retry(delegate { File.Copy(dst, old, true); });
                     }
                     done.Add(rel);
-                    byte[] data;
-                    using (Stream i = e.Open()) using (MemoryStream m = new MemoryStream()) { i.CopyTo(m); data = m.ToArray(); }
-                    if (data.Length != e.Length) throw new IOException("更新檔不完整");
                     Retry(delegate { File.WriteAllBytes(dst, data); });
                 }
+                if (quiet) Console.WriteLine("changed " + done.Count + " same " + same);
             }
             catch (Exception ex)
             {

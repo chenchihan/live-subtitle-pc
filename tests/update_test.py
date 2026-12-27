@@ -36,6 +36,8 @@ assert not [q for q in psutil.process_iter(["exe"]) if (q.info["exe"] or "").sta
 for q in new.rglob("*"):
     if q.is_file():
         assert H(q) == H(d / q.relative_to(new)), q
+# 再更新一次：內容都一樣，只會略過，不會再多一份備份
+n = len(list((d / "_更新備份").iterdir())); assert up(d) == 0 and len(list((d / "_更新備份").iterdir())) == n
 assert list((d / "_更新備份").rglob("LiveSubtitle.exe"))
 # 新版真的開得起來，也會記下安裝位置
 p = subprocess.Popen([str(d / "LiveSubtitle.exe")]); time.sleep(15)

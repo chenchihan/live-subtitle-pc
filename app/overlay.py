@@ -9,8 +9,6 @@ from PySide6.QtWidgets import QWidget
 FONTS = [("黑體（標準清爽）", "Microsoft JhengHei UI", QFont.DemiBold),
          ("明體（電影質感）", "PMingLiU", QFont.Bold),
          ("粗黑體（醒目好讀）", "Microsoft JhengHei UI", QFont.Black)]
-# 不同人的字幕顏色；白色＝還認不出是誰
-VOICE = ["#FFD84D", "#6FD3FF", "#8CF28C", "#FF9EC7", "#FFA552", "#C9A6FF", "#5FF0D0", "#FF8A80"]
 MARKS = "，。！？；：、,!?;: "
 
 
@@ -20,7 +18,6 @@ class SubtitleWindow(QWidget):
         self.cfg = cfg
         self.zh = ""
         self.orig = ""
-        self.who = None
         self.queue = deque()
         self.showing = False
         self._shown_at = 0.0
@@ -114,8 +111,7 @@ class SubtitleWindow(QWidget):
                 for i in range(0, len(toks), per)]
 
     # ---------- 顯示 ----------
-    def _set(self, zh, orig, who=None):
-        self.who = who
+    def _set(self, zh, orig):
         self.zh, self.orig = zh, (orig if self.cfg["bilingual"] else "")
         if not self.isVisible():
             self.show()
@@ -137,17 +133,17 @@ class SubtitleWindow(QWidget):
         """整句字幕至少留 1 秒，還有排隊的句子就先播完，才不會看起來像漏掉"""
         return self.showing and (self.queue or time.time() - self._shown_at < 1.0)
 
-    def live(self, orig, zh, who=None):
+    def live(self, orig, zh):
         if self._hold():
             return
         self.queue.clear(); self.next_timer.stop(); self.showing = False
         if orig.strip() == zh.strip():
             orig = ""
         self.sticky = True
-        self._set(self.tail(zh or orig, self.zh_font), self.tail(orig, self.or_font) if zh else "", who)
+        self._set(self.tail(zh or orig, self.zh_font), self.tail(orig, self.or_font) if zh else "")
         self.hide_timer.start(4000)
 
-    def sentence(self, orig, zh, was_live=False, who=None):
+    def sentence(self, orig, zh, was_live=False):
         if not zh and not orig:
             return
         if orig.strip() == zh.strip():
@@ -161,7 +157,7 @@ class SubtitleWindow(QWidget):
         for i, p in enumerate(parts):
             if i >= start:
                 ms = max(1000, min(4000, 700 + len(p) * 150))
-                self.queue.append((p, oparts[i] if i < len(oparts) else "", ms, who))
+                self.queue.append((p, oparts[i] if i < len(oparts) else "", ms))
         while len(self.queue) > 5:  # 落後太多：略過最舊的（紀錄裡仍找得到）
             self.queue.popleft()
         if hold:
@@ -174,12 +170,12 @@ class SubtitleWindow(QWidget):
         self.showing = False
         if not self.queue:
             return
-        p, o, ms, who = self.queue.popleft()
+        p, o, ms = self.queue.popleft()
         self.showing = True
         self.sticky = False
         self._sticky_w = 0
         self._shown_at = time.time()
-        self._set(p, o, who)
+        self._set(p, o)
         if self.queue:  # 後面還有句子就播快一點
             ms = max(1000, ms // (1 + len(self.queue)))
         self.next_timer.start(ms)
@@ -224,7 +220,7 @@ class SubtitleWindow(QWidget):
             oh = QFontMetricsF(self.or_font).height() + 8
             self._draw_line(p, self.orig, self.or_font, y - oh - 4, QColor(232, 232, 232), 0.14)
         if self.zh:
-            self._draw_line(p, self.zh, self.zh_font, y, QColor("white" if self.who is None else VOICE[self.who % len(VOICE)]), 0.14)
+            self._draw_line(p, self.zh, self.zh_font, y, QColor(255, 255, 255), 0.14)
         p.end()
 
     def drawn_rect(self):

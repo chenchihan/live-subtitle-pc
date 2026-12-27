@@ -1,6 +1,7 @@
 """CI 用（Windows）：用正式的下載器抓模型，走一遍「啟動 → 收音 → 辨識 → 翻譯 → 字幕條」，確認真的會出字幕。"""
 import faulthandler
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -93,7 +94,10 @@ def off():
     QTest.qWait(500)
 
 
-assert c.cfg["hymt"] is False and models.missing(c.cfg["lang"], "audio", models.extras(c.cfg))[1] == "約 860MB"
+print("第一次開啟", p.btn.text(), "|", p.status.text(), flush=True)
+assert c.cfg["hymt"] and c.cfg["only_proc"] == "auto" and models.missing(c.cfg["lang"], "audio", models.extras(c.cfg))[1] == "約 1.9GB" and "下載並開始" in p.btn.text()
+print("聲音程式清單", subprocess.run([str(m.asset("proccap.exe")), "list"], capture_output=True).stdout, flush=True)
+c.cfg.update(hymt=False, only_proc="")  # 以下先測原本的模型，聲音用測試檔
 get(lang="auto")
 run("預設：自動偵測＋原本的翻譯", 180, lambda: True)
 from app import names  # noqa: E402
@@ -183,8 +187,8 @@ assert len(steps) >= 2
 old = c.cfg["lang"], c.cfg["eco"]
 c.cfg.update(lang="ja", eco=True)
 seen = []
-c.b.live.connect(lambda o, z, w: seen.append(("半句", round(time.time() - t0, 2), z)))
-c.b.final.connect(lambda o, z, s, w: seen.append(("整句", round(time.time() - t0, 2), z)))
+c.b.live.connect(lambda o, z: seen.append(("半句", round(time.time() - t0, 2), z)))
+c.b.final.connect(lambda o, z, s: seen.append(("整句", round(time.time() - t0, 2), z)))
 for half_, full in [("味方が全滅したから", "味方が全滅したから一回戻ろう。"), ("お前が先に突っ込むから", "お前が先に突っ込むからみんな死んだじゃん。"), ("だから言ったじゃん", "だから言ったじゃん、そっちは罠だって。")]:
     for wait in (1500, 50):
         c._live_llm = 0
