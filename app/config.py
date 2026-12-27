@@ -71,6 +71,7 @@ DEFAULTS = {
     "glossary": "",          # 自訂詞庫，一行一個「原文=中文」
     "glossary_ver": 0,       # 內建遊戲用語已補到第幾版
     "topic": "",             # 內容說明（給 Gemini 參考，例如 HIT2 遊戲語音）
+    "video": False,         # 看影片（低延遲）：講到一半就翻，開著時不套用遊戲模式
     "eco": True,             # 遊戲模式：少用 CPU 執行緒＋降低程式優先順序，讓遊戲優先
 }
 
@@ -129,9 +130,14 @@ LANG_LABEL = {**LANGS, "ko": "韓文", "auto": "自動偵測", "multi": "自動�
 SENSE_LANGS = {"auto", "en", "ja", "ko", "zh", "yue"}
 
 
+def saving(cfg) -> bool:
+    """現在要不要省 CPU（看影片低延遲開著時不省）"""
+    return cfg.get("eco", True) and not cfg.get("video", False)
+
+
 def threads(cfg, normal: int) -> int:
     """遊戲模式下每個模型最多用 2 條執行緒"""
-    return min(normal, 2) if cfg.get("eco", True) else normal
+    return min(normal, 2) if saving(cfg) else normal
 
 
 def apply_priority(cfg):
@@ -142,7 +148,7 @@ def apply_priority(cfg):
         normal = getattr(psutil, "NORMAL_PRIORITY_CLASS", None)
         if low is None:
             return
-        psutil.Process().nice(low if cfg.get("eco", True) else normal)
+        psutil.Process().nice(low if saving(cfg) else normal)
     except Exception:
         pass
 

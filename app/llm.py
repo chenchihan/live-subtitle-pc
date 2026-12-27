@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from . import glossary, models, s2t
+from .config import saving
 from .paths import asset
 
 MODEL = "Hy-MT2-1.8B-Q4_K_M.gguf"
@@ -118,7 +119,7 @@ class LlmTranslator:
             port = s.getsockname()[1]
         key = secrets.token_hex(16)
         cores = os.cpu_count() or 4
-        threads = 2 if self.cfg.get("eco", True) else min(4, max(2, cores // 2))  # 實測 2 條和 4 條只差 0.03 秒
+        threads = 2 if saving(self.cfg) else min(4, max(2, cores // 2))  # 實測 2 條和 4 條只差 0.03 秒
         proc = subprocess.Popen(
             [str(exe), "-m", str(models.group_dir("hymt") / MODEL), "-t", str(threads), "-c", "2048", "-np", "1",
              "--jinja", "--host", "127.0.0.1", "--port", str(port)],

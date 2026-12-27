@@ -26,6 +26,9 @@ with wave.open(str(wav)) as w:
     x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
 
 
+loops = []
+
+
 class Cap:  # CI 沒有音效裝置：用檔案代替喇叭
     def __init__(self, feed, *_):
         self.feed, self.on = feed, True
@@ -35,6 +38,7 @@ class Cap:  # CI 沒有音效裝置：用檔案代替喇叭
 
         def go():
             while self.on:
+                loops.append(time.time())
                 for i in range(0, len(x), 1600):
                     self.feed(x[i:i + 1600])
                     time.sleep(0.1)
@@ -194,6 +198,35 @@ off()
 import psutil  # noqa: E402
 time.sleep(1)
 assert not psutil.pid_exists(pid), "翻譯引擎沒有關掉"
+# 影片延遲：從那一輪聲音開始播，到中文出現在字幕視窗的秒數
+ko_x = x
+for lg, src in (("ja", "ja"), ("auto", "en")):
+    f_ = wav.with_name(src + ".wav")
+    urllib.request.urlretrieve(f"https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/test_wavs/{src}.wav", f_)
+    with wave.open(str(f_)) as w:
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+    on_ = np.where(abs(x) > .02)[0] / 16000
+    for hy in (False, True):
+        for video in (False, True):
+            c.cfg.update(lang=lg, hymt=hy, video=video, eco=True, live_mode="smooth")
+            c.trans = None
+            c.start()
+            t0 = time.time()
+            while time.time() - t0 < 120 and not (c.trans and c.asr and (c.llm.ok or not hy)):
+                QTest.qWait(200)
+            QTest.qWait(9000)
+            seen, old_set = [], c.sub._set
+            c.sub._set = lambda zh, o, who=None: (seen.append((time.time(), zh)), old_set(zh, o, who))
+            loops.clear()
+            cpu = psutil.cpu_times(); QTest.qWait(32000); cpu2 = psutil.cpu_times()
+            c.sub._set = old_set
+            busy = 1 - (cpu2.idle - cpu.idle) / 32 / psutil.cpu_count()
+            print("翻譯 影片延遲", lg, "Hy" if hy else "原本", "低延遲" if video else "一般", "講話", on_[0], "～", on_[-1], f"CPU {busy:.0%}", flush=True)
+            for b, e in list(zip(loops, loops[1:]))[:3]:
+                print("翻譯 影片  ", [(round(t - b, 1), z) for t, z in seen if b <= t < e], flush=True)
+            off()
+x = ko_x
+c.cfg.update(lang="auto", video=False)
 get(lang="ko", ko_hq=True)
 run("韓文高精準模型", 240, lambda: bool(c.asr and c.asr.hq))
 off()

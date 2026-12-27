@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
 
 from . import glossary, hotkey, kspace, models, names, numfix, phrases, s2t, tabcap, transcript, webwin
 from .audio import LoopbackCapture
-from .config import LANG_LABEL, LANGS, Config, need_whisper
+from .config import LANG_LABEL, LANGS, Config, need_whisper, saving
 from .proccap import BROWSERS
 from .overlay import FONTS, SubtitleWindow
 from .paths import DATA_DIR, APP_NAME, EXPORT_DIR, VERSION, BUILD, asset
@@ -359,7 +359,7 @@ class Controller:
                     elif self.llm.ok:
                         # 高品質翻譯開著時，講到一半的字幕：遊戲模式不翻（省 CPU），否則也用它翻
                         # 日文句子長、動詞又在最後，等整句太久：最多每 2.5 秒先翻一次
-                        if self.cfg["eco"] and (lang != "ja" or time.time() - self._live_llm < 2.5):
+                        if saving(self.cfg) and (lang != "ja" or time.time() - self._live_llm < 2.5):
                             continue
                         self._live_llm = time.time()
 
@@ -388,7 +388,7 @@ class Controller:
                         one = phrases.whole(text, lang)  # 常用句：直接用內建的正確翻譯
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
                     from .llm import clean
-                    zh = one or (self.gem.translate(text, lang, 2.5 if self.llm.ok else 6) if lang != "zh" else None)
+                    zh = one or (self.gem.translate(text, lang, 1.5 if self.cfg["video"] else 2.5 if self.llm.ok else 6) if lang != "zh" else None)
                     zh = clean(zh, [b for _, b in terms]) if zh else None
                     if zh is None and lang != "zh":
                         def partial(t, o=text, w=who):  # 邊翻邊顯示，不用等整句
@@ -500,6 +500,9 @@ class Panel(QWidget):
             src.addItem(t, k)
         src.setCurrentIndex(0 if cfg["source"] == "audio" else 1)
         gl.addWidget(src)
+        vid = QCheckBox("看影片低延遲（多用 CPU，玩遊戲時關掉）", checked=cfg["video"])
+        vid.toggled.connect(lambda x: self.set_eco(x, "video"))
+        gl.addWidget(vid)
         self.scr_box = QWidget()
         sl = QVBoxLayout(self.scr_box)
         sl.setContentsMargins(0, 0, 0, 0)
@@ -734,8 +737,8 @@ class Panel(QWidget):
         row.addWidget(s, 1)
         return row
 
-    def set_eco(self, on):
-        self.c.cfg.set("eco", on)
+    def set_eco(self, on, key="eco"):
+        self.c.cfg.set(key, on)
         apply_priority(self.c.cfg)
         self.c.trans = None  # 翻譯模型要用新的執行緒數重新載入
         if self.c.alive:

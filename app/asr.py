@@ -12,11 +12,13 @@ from collections import deque
 
 import numpy as np
 
-from .config import threads as _thr
+from .config import saving, threads as _thr
 from . import glossary, models
 from .config import need_whisper
 from .paths import asset
 
+# 日文辨識常在字中間夾空格（「場 合は」），詞庫和翻譯都會對不上
+JA_GAP = re.compile(r"(?<=[ぁ-ゖァ-ヺー一-龥々])\s+(?=[ぁ-ゖァ-ヺー一-龥々0-9])|(?<=[0-9])\s+(?=[ぁ-ゖァ-ヺ一-龥])")
 KANA = re.compile(r"[\u3041-\u30ff]")
 TAG = re.compile(r"<\|[^|]*\|>")
 # Whisper 在音樂、安靜片段常見的幻覺句
@@ -101,7 +103,7 @@ class Recognizer:
             self.on_notice("載入台語模型中（約 1.6GB，要等一下）…")
             from .taigi import Taigi
             tg = Taigi(str(models.group_dir("taigi")),
-                       threads=4 if self.cfg.get("eco", True) else 0)  # 遊戲模式最多 4 條（原本幾乎吃滿整顆 CPU）
+                       threads=4 if saving(self.cfg) else 0)  # 遊戲模式最多 4 條（原本幾乎吃滿整顆 CPU）
         elif whisper:
             self.on_notice("載入多語言模型中…")
             w = models.group_dir("whisper")
@@ -113,7 +115,7 @@ class Recognizer:
             if lang == "multi":  # 全語言自動偵測：每句先判斷語言，翻譯時才知道從哪種語言翻
                 slid = sherpa_onnx.SpokenLanguageIdentification(sherpa_onnx.SpokenLanguageIdentificationConfig(
                     whisper=sherpa_onnx.SpokenLanguageIdentificationWhisperConfig(encoder=enc, decoder=dec),
-                    num_threads=1 if self.cfg.get("eco", True) else 2))
+                    num_threads=1 if saving(self.cfg) else 2))
         else:
             self.on_notice("載入辨識模型中…")
             d = models.group_dir("asr")
@@ -173,7 +175,7 @@ class Recognizer:
                         tag = slid.compute(ls)
                     except Exception:
                         tag = ""
-            return TAG.sub("", s.result.text).strip(), tag
+            return JA_GAP.sub("", TAG.sub("", s.result.text).strip()), tag
 
         def useful(t):
             if lang == "ko" and KANA.search(t):
@@ -191,7 +193,7 @@ class Recognizer:
         vc.silero_vad.threshold = 0.35
         vc.silero_vad.min_silence_duration = 0.25  # 等太久會把不同人的話黏成一句
         vc.silero_vad.min_speech_duration = 0.12  # 「네」「응」這種很短的回答也要收
-        vc.silero_vad.max_speech_duration = 15.0 if taigi else 8.0 if whisper else 6.0
+        vc.silero_vad.max_speech_duration = 15.0 if taigi else 8.0 if whisper else 4.5 if self.cfg.get("video") else 6.0
         vc.silero_vad.window_size = 512
         vc.sample_rate = 16000
         vad = sherpa_onnx.VoiceActivityDetector(vc, buffer_size_in_seconds=30)
@@ -237,6 +239,8 @@ class Recognizer:
                 continue
 
             iv = 0.0 if (whisper or taigi) else {"fast": 0.6, "stable": 0.0}.get(self.cfg["live_mode"], 1.5)
+            if iv > 0 and self.cfg.get("video"):
+                iv = 0.6
             if vad.is_speech_detected():
                 if len(live) == 0:
                     live = pre
