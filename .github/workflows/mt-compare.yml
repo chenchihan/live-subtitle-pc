@@ -55,3 +55,35 @@ jobs:
           mkdir -p /tmp/l && cd /tmp/l
           gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
           cd $GITHUB_WORKSPACE && python tests/ja_asr.py
+  win:
+    if: inputs.what == 'win'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r requirements.txt -c constraints.txt
+      - shell: bash
+        run: curl -fsSL -o assets/silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+      - name: 翻譯引擎與說話者模型
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e
+          L=ll_tmp; mkdir -p assets/llama assets/speaker $L
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-b13718-bin-win-cpu-x64.zip" -D $L
+          python -m zipfile -e $L/llama-b13718-bin-win-cpu-x64.zip $L/x
+          cp "$(find $L/x -name llama-server.exe)" assets/llama/
+          find $L/x -name '*.dll' -exec cp {} assets/llama/ \;
+          find $L/x -iname 'LICENSE*' -exec cp {} assets/llama/ \;
+          for d in msvcp140 vcruntime140 vcruntime140_1; do cp /c/Windows/System32/$d.dll assets/llama/; done
+          B=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          curl -fsSL $B/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 -o $L/seg.tar.bz2
+          python -c "import tarfile; tarfile.open('$L/seg.tar.bz2').extractall('$L', filter='data')"
+          cp $L/sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx assets/speaker/segmentation.int8.onnx
+          cp $L/sherpa-onnx-pyannote-segmentation-3-0/LICENSE assets/speaker/LICENSE-segmentation
+          curl -fsSL -o assets/speaker/embedding.onnx $B/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
+          ls -la assets/llama assets/speaker; rm -rf $L
+      - shell: bash
+        env: { PYTHONUTF8: "1" }
+        run: python tests/lat_win.py
