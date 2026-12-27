@@ -184,15 +184,17 @@ class Recognizer:
                 return False  # 選日文卻出現韓文：同上
             if lang in ("ko", "ja") and t.strip(" .。").lower() == "the":
                 return False  # 短雜訊最常被寫成「The.」
+            if t.strip(" .。?？") == "그":
+                return False  # 爆炸聲這類音效會被寫成單獨一個「그」
             return t and any(c.isalnum() for c in t) and not ((whisper or taigi) and any(h in t.lower() for h in HALLU))
 
-        threading.Thread(target=self._finals, args=(decode, useful, taigi), daemon=True, name="asr-final").start()
+        threading.Thread(target=self._finals, args=(decode, useful, taigi, whisper), daemon=True, name="asr-final").start()
 
         vc = sherpa_onnx.VadModelConfig()
         vc.silero_vad.model = asset("silero_vad.onnx")
-        vc.silero_vad.threshold = 0.35
+        vc.silero_vad.threshold = 0.3
         vc.silero_vad.min_silence_duration = 0.25  # 等太久會把不同人的話黏成一句
-        vc.silero_vad.min_speech_duration = 0.12  # 「네」「응」這種很短的回答也要收
+        vc.silero_vad.min_speech_duration = 0.06  # 「네」「응」這種很短的回答也要收
         vc.silero_vad.max_speech_duration = 15.0 if taigi else 8.0 if whisper else 4.5 if self.cfg.get("video") else 6.0
         vc.silero_vad.window_size = 512
         vc.sample_rate = 16000
@@ -202,6 +204,7 @@ class Recognizer:
 
         level = Leveler()
         who = None                      # 這句是誰講的（還沒講完時）
+        hist, base, last_end = np.zeros(0, dtype=np.float32), 0, 0  # 最近的聲音，切句時前後多留一點
         buf = np.zeros(0, dtype=np.float32)
         live = np.zeros(0, dtype=np.float32)
         pre = np.zeros(0, dtype=np.float32)
@@ -220,6 +223,10 @@ class Recognizer:
                 chunk = np.zeros(3200, dtype=np.float32)
                 self.level = 0.0
             buf = np.concatenate([buf, chunk])
+            hist = np.concatenate([hist, chunk])
+            if len(hist) > 16000 * 40:
+                base += len(hist) - 16000 * 30
+                hist = hist[-16000 * 30:]
             n = len(buf) // 512 * 512
             for i in range(0, n, 512):
                 vad.accept_waveform(buf[i:i + 512])
@@ -228,7 +235,13 @@ class Recognizer:
             finished = False
             while not vad.empty():
                 seg = np.array(vad.front.samples, dtype=np.float32)
+                a = vad.front.start
                 vad.pop()
+                # 前 0.3 秒、後 0.2 秒的真實聲音一起給辨識：開頭的子音和很短的喊話才不會被切掉
+                b, e = max(last_end, a - 4800, base), a + len(seg)
+                last_end = e
+                if not taigi and a >= base:
+                    seg = hist[b - base:e - base + 3200].copy()
                 with self._cv:
                     self._segs.append(seg)
                     self._cv.notify()
@@ -264,7 +277,7 @@ class Recognizer:
         except Exception:
             return None  # 認不出來就用白色，不要影響字幕
 
-    def _finals(self, decode, useful, taigi):
+    def _finals(self, decode, useful, taigi, whisper):
         """整句辨識（獨立執行緒）"""
         slow = 0
         split = None
@@ -326,6 +339,8 @@ class Recognizer:
                 if not useful(t):
                     # 日文前後補 0.5 秒靜音比較準（實測字錯誤率 9.8%→8.5%）；韓文補了反而變差，不補
                     t, l = decode(np.concatenate([half, seg, half]) if self.cfg["lang"] == "ja" else seg)
+                if not useful(t) and len(seg) < 24000 and not taigi and not whisper:
+                    t, l = decode(np.concatenate([half, seg, half]))  # 很短的喊話常被聽成日文或空白：補靜音再聽一次
                 if useful(t):
                     self.count += 1
                     self.on_final(t, l, len(seg) / 16000, self._who(seg))
