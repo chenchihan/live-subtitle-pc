@@ -87,3 +87,16 @@ jobs:
       - shell: bash
         env: { PYTHONUTF8: "1" }
         run: python tests/lat_win.py
+  sens:
+    if: inputs.what == 'sens'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - env: { LOCALAPPDATA: /home/runner }
+        run: |
+          pip install -q "numpy<2.3" sherpa-onnx pyarrow soundfile psutil
+          curl -fsSL -o assets/silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+          curl -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2 | tar xj -C /tmp
+          python tests/sens.py
