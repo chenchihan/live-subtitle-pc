@@ -215,15 +215,15 @@ for lg, src in (("ja", "ja"), ("auto", "en")):
             while time.time() - t0 < 120 and not (c.trans and c.asr and (c.llm.ok or not hy)):
                 QTest.qWait(200)
             QTest.qWait(9000)
-            seen, old_set = [], c.sub._set
-            c.sub._set = lambda zh, o, who=None: (seen.append((time.time(), zh)), old_set(zh, o, who))
+            vid_, set_ = [], c.sub._set
+            c.sub._set = lambda zh, o, who=None: (vid_.append((time.time(), zh)), set_(zh, o, who))
             loops.clear()
             cpu = psutil.cpu_times(); QTest.qWait(32000); cpu2 = psutil.cpu_times()
-            c.sub._set = old_set
+            c.sub._set = set_
             busy = 1 - (cpu2.idle - cpu.idle) / 32 / psutil.cpu_count()
             print("翻譯 影片延遲", lg, "Hy" if hy else "原本", "低延遲" if video else "一般", "講話", on_[0], "～", on_[-1], f"CPU {busy:.0%}", flush=True)
             for b, e in list(zip(loops, loops[1:]))[:3]:
-                print("翻譯 影片  ", [(round(t - b, 1), z) for t, z in seen if b <= t < e], flush=True)
+                print("翻譯 影片  ", [(round(t - b, 1), z) for t, z in vid_ if b <= t < e], flush=True)
             off()
 x = ko_x
 c.cfg.update(lang="auto", video=False)
