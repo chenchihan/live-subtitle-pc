@@ -483,6 +483,9 @@ class Panel(QWidget):
         game = QCheckBox("遊戲模式（省 CPU，讓遊戲優先，字幕稍慢）", checked=not cfg["video"])
         game.toggled.connect(lambda x: self.set_video(not x))
         gl.addWidget(game)
+        lock = QCheckBox("鎖定字幕（滑鼠可以點到後面，鎖定時不能拖曳）", checked=cfg["lock"])
+        lock.toggled.connect(lambda x: (cfg.set("lock", x), self.restyle()))
+        gl.addWidget(lock)
         v.addWidget(g)
 
         # 字幕紀錄
@@ -523,9 +526,6 @@ class Panel(QWidget):
         gl.addWidget(font)
         gl.addLayout(self.slider("字級", "size", 18, 60, "px"))
         gl.addLayout(self.slider("底色深淺", "bg", 0, 90, "%"))
-        lock = QCheckBox("鎖定字幕（滑鼠點擊穿透，不擋操作）", checked=cfg["lock"])
-        lock.toggled.connect(lambda x: (cfg.set("lock", x), self.restyle()))
-        gl.addWidget(lock)
         row = QHBoxLayout()
         row.addWidget(QPushButton("預覽字幕樣式", clicked=self.preview))
         row.addWidget(QPushButton("字幕位置重設", clicked=self.reset_pos))

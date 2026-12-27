@@ -34,5 +34,5 @@ for old, want in (({"ver": 3, "only_proc": "", "hymt": False, "spk_color": True,
                   ({"ver": 3, "video": True}, ("auto", True, True))):
     config._FILE.write_text(json.dumps(old), encoding="utf-8")
     c = config.Config(); c = config.Config()
-    assert (c["only_proc"], c["hymt"], c["video"]) == want and "spk_color" not in c and c["live_mode"] == "stable", (old, dict(c))
+    assert (c["only_proc"], c["hymt"], c["video"]) == want and "spk_color" not in c and c["live_mode"] == "stable" and not c["lock"], (old, dict(c))
 print("自動來源、設定轉換 ok")
