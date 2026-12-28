@@ -45,7 +45,9 @@ f = D / "20261228_235950.tsv"; g = D / "20261227_100000.tsv"
 f.write_text("5000\t6000\t안녕\t你好\n15000\t16000\t가자\t走吧\n", encoding="utf-8"); g.write_text("61000\t62000\t\t嗨\n", encoding="utf-8")
 assert [t.clock(f, x[0]) for x in t.lines(f)] == ["23:59:55", "12/29 00:00:05"] and "[10:01:01] 嗨" in t.to_txt(g)
 assert "00:00:05,000 --> 00:00:06,000" in t.to_srt(f)
-assert t.trash([g]) == [] and not g.exists() and f.exists()
+bad = t.trash([g])  # 有的 Linux 測試機沒有回收筒：移不進去就要留著，不能永久刪除
+assert g.exists() == (bad == [g]) and f.exists()
+left = len(t.sessions())
 for i in range(60): (D / f"20260101_0000{i:02d}.tsv").write_text("0\t1\ta\tb\n", encoding="utf-8")
-t.Transcript().begin(); assert len(t.sessions()) == 61, "不再自動刪舊紀錄"
+t.Transcript().begin(); assert len(t.sessions()) == left + 60, "不再自動刪舊紀錄"
 print("字幕紀錄 ok")
