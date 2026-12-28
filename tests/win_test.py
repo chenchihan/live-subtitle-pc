@@ -97,6 +97,20 @@ def off():
 print("第一次開啟", p.btn.text(), "|", p.status.text(), flush=True)
 assert c.cfg["video"] and not c.cfg["lock"] and c.cfg["live_mode"] == "stable" and c.cfg["hymt"] and c.cfg["only_proc"] == "auto" and models.missing(c.cfg["lang"], "audio", models.extras(c.cfg))[1] == "約 1.9GB" and "下載並開始" in p.btn.text()
 print("聲音程式清單", subprocess.run([str(m.asset("proccap.exe")), "list"], capture_output=True).stdout, flush=True)
+from app import transcript  # noqa: E402
+from PySide6.QtCore import QFile  # noqa: E402
+from PySide6.QtWidgets import QMessageBox  # noqa: E402
+tf = transcript.TRANSCRIPT_DIR / "20260101_100000.tsv"
+tf.write_text("1000\t2000\ta\t測試\n", encoding="utf-8")
+p.reload_list(); p.show_lines(True)
+assert "[10:00:01] 測試" in p.pages[0].toPlainText()
+QMessageBox.question = staticmethod(lambda *a: QMessageBox.Yes)
+p.tlist.selectAll(); p.delete_log(False)
+assert not tf.exists() and p.tlist.count() == 0
+q = transcript.TRANSCRIPT_DIR / "20260101_110000.tsv"; q.write_text("x", encoding="utf-8")
+qf = QFile(str(q)); ok = qf.moveToTrash()
+print("回收筒", ok, qf.fileName(), os.path.exists(qf.fileName()), flush=True)
+assert ok and "$Recycle.Bin".lower() in qf.fileName().lower()
 c.cfg.update(hymt=False, only_proc="")  # 以下先測原本的模型，聲音用測試檔
 get(lang="auto")
 run("預設：自動偵測＋原本的翻譯", 180, lambda: True)

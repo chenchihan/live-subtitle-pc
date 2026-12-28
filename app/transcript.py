@@ -1,7 +1,8 @@
-"""字幕紀錄：自動記下每一句（時間、原文、繁中），可匯出 TXT／SRT。時間從開始字幕起算。"""
+"""字幕紀錄：自動記下每一句（時間、原文、繁中），可匯出 TXT／SRT。
+畫面和 TXT 顯示電腦時間；SRT 要配影片播放，時間從開始字幕起算。"""
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .paths import EXPORT_DIR, TRANSCRIPT_DIR
@@ -22,9 +23,6 @@ class Transcript:
             self.file = TRANSCRIPT_DIR / (datetime.now().strftime("%Y%m%d_%H%M%S") + ".tsv")
             self.start = time.time()
             self.last_end = 0
-            files = sorted(TRANSCRIPT_DIR.glob("*.tsv"), reverse=True)
-            for old in files[50:]:
-                old.unlink(missing_ok=True)
 
     def end(self):
         with self.lock:
@@ -65,17 +63,34 @@ def label(f: Path):
     return f"{t}（{len(lines(f))} 句）"
 
 
-def _hms(ms, srt):
+def clock(f: Path, ms: int) -> str:
+    """這一句的電腦時間；跨過午夜會加上日期。檔名就是開始時間，所以舊紀錄也能換算"""
+    try:
+        t0 = datetime.strptime(f.stem, "%Y%m%d_%H%M%S")
+    except ValueError:
+        return _hms(ms)
+    t = t0 + timedelta(milliseconds=ms)
+    return t.strftime("%H:%M:%S" if t.date() == t0.date() else "%m/%d %H:%M:%S")
+
+
+def trash(files):
+    """把紀錄丟進資源回收筒，回傳失敗的檔案（不會改用永久刪除）"""
+    from PySide6.QtCore import QFile
+    return [f for f in files if f.exists() and not QFile(str(f)).moveToTrash()]
+
+
+def _hms(ms, srt=False):
     h, m, s, x = ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000
     return f"{h:02d}:{m:02d}:{s:02d},{x:03d}" if srt else f"{h:02d}:{m:02d}:{s:02d}"
 
 
 def to_txt(f):
-    out = [f"即時繁中字幕 紀錄 {label(f)}", "（時間從開始字幕起算）", ""]
+    out = [f"即時繁中字幕 紀錄 {label(f)}", "（時間為電腦時間）", ""]
     for st, en, o, z in lines(f):
-        out.append(f"[{_hms(st, False)}] {z or o}")
+        t = f"[{clock(f, st)}] "
+        out.append(t + (z or o))
         if o and z:
-            out.append(f"           {o}")
+            out.append(" " * len(t) + o)
     return "\n".join(out) + "\n"
 
 

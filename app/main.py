@@ -494,9 +494,15 @@ class Panel(QWidget):
         rec.toggled.connect(lambda x: cfg.set("record", x))
         gl.addWidget(rec)
         self.tlist = QListWidget()
-        self.tlist.setMaximumHeight(80)
+        self.tlist.setMaximumHeight(110)
+        self.tlist.setSelectionMode(QListWidget.ExtendedSelection)
         self.tlist.currentRowChanged.connect(lambda _: self.show_lines(True))
         gl.addWidget(self.tlist)
+        row = QHBoxLayout()
+        row.addWidget(QPushButton("刪除選取的紀錄", clicked=lambda: self.delete_log(False)))
+        row.addWidget(QPushButton("全部刪除", clicked=lambda: self.delete_log(True)))
+        gl.addLayout(row)
+        gl.addWidget(hint("按住 Ctrl 或 Shift 可以一次選多場。刪除的紀錄會進資源回收筒，可以救回。"))
         self.tabs = QTabWidget()
         self.pages = []
         for name in ("翻譯", "原文"):
@@ -633,7 +639,7 @@ class Panel(QWidget):
         gl = section("說明")
         gl.addWidget(hint("• 遊戲請用「無邊框視窗」模式，獨佔全螢幕時字幕可能被蓋住。\n"
                           "• 只聽單一程式需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改聽整台電腦。\n"
-                          "• 匯出的字幕存在「文件 → 即時繁中字幕」，時間從開始字幕起算。\n"
+                          "• 匯出的字幕存在「文件 → 即時繁中字幕」，紀錄和 TXT 是電腦時間，SRT 從開始字幕起算，才能配影片。\n"
                           "• 辨識和翻譯都在電腦上執行，不上傳、不限次數（Gemini 除外）。\n"
                           "• GPLv3 開源｜原作者 steve19860004｜簡繁字典 OpenCC｜辨識 SenseVoice｜翻譯 Hy-MT2、NLLB-200（CC-BY-NC，限非商業使用）"))
         v.addStretch(1)
@@ -920,17 +926,34 @@ class Panel(QWidget):
         for p, pick in zip(self.pages, (lambda o, z: z or "（沒有翻出來）", lambda o, z: o or z)):
             bar = p.verticalScrollBar()
             old, bottom = bar.value(), bar.value() >= bar.maximum() - 4
-            p.setPlainText("\n".join(f"[{transcript._hms(st, False)}] {pick(o, z)}" for st, _, o, z in rows))
+            p.setPlainText("\n".join(f"[{transcript.clock(f, st)}] {pick(o, z)}" for st, _, o, z in rows))
             bar.setValue(old if same and not bottom else bar.maximum())  # 往上翻舊的時候不要被拉走
 
     def reload_list(self):
         self.tlist.clear()
-        for f in transcript.sessions()[:20]:
+        for f in transcript.sessions()[:200]:
             it = QListWidgetItem(transcript.label(f))
             it.setData(Qt.UserRole, str(f))
             self.tlist.addItem(it)
         if self.tlist.count():
             self.tlist.setCurrentRow(0)
+
+    def delete_log(self, everything):
+        from pathlib import Path
+        files = transcript.sessions() if everything else [Path(i.data(Qt.UserRole)) for i in self.tlist.selectedItems()]
+        if not files:
+            QMessageBox.information(self, APP_NAME, "還沒有字幕紀錄" if everything else "請先在清單選要刪除的紀錄")
+            return
+        what = f"「{transcript.label(files[0])}」" if len(files) == 1 else f"這 {len(files)} 場紀錄"
+        if QMessageBox.question(self, APP_NAME, f"要刪除{what}嗎？\n\n會移到資源回收筒，已匯出的 TXT／SRT 不受影響。") != QMessageBox.Yes:
+            return
+        with self.c.log.lock:  # 正在記錄的那一場也能刪，之後的字幕會繼續記
+            bad = transcript.trash(files)
+        self._shown = None
+        self.reload_list()
+        self.show_lines(True)
+        if bad:
+            QMessageBox.warning(self, APP_NAME, f"有 {len(bad)} 場沒辦法移到資源回收筒，所以沒有刪除。")
 
     def export(self, kind):
         it = self.tlist.currentItem()
