@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from collections import deque
+from difflib import SequenceMatcher
 
 import numpy as np
 
@@ -19,11 +20,37 @@ from .paths import asset
 
 # 日文辨識常在字中間夾空格（「場 合は」），詞庫和翻譯都會對不上
 JA_GAP = re.compile(r"(?<=[ぁ-ゖァ-ヺー一-龥々])\s+(?=[ぁ-ゖァ-ヺー一-龥々0-9])|(?<=[0-9])\s+(?=[ぁ-ゖァ-ヺ一-龥])")
+HANGUL = re.compile(r"[\uac00-\ud7a3]")
 KANA = re.compile(r"[\u3041-\u30ff]")
 TAG = re.compile(r"<\|[^|]*\|>")
 # Whisper 在音樂、安靜片段常見的幻覺句
 HALLU = ("thank you for watching", "thanks for watching", "please subscribe", "ご視聴ありがとうございました",
          "字幕由", "请不吝点赞", "amara.org")
+
+
+def punct(fine: str, rough: str) -> str:
+    """fine 較準但沒有標點；把 rough 的標點放到對應的位置"""
+    marks = "，。！？,.!?、"
+    a, spots = "", []
+    for c in rough:
+        if c in marks:
+            spots.append((len(a), c))
+        elif not c.isspace():
+            a += c.lower()
+    pos = [i for i, c in enumerate(fine) if not c.isspace()]
+    b = "".join(fine[i] for i in pos).lower()
+    at = {}
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        for k in range(i1, i2 + 1):  # 每個位置對到較準文字的哪裡
+            at[k] = j1 + (k - i1 if tag == "equal" else min(k - i1, j2 - j1) if k < i2 else j2 - j1)
+    out, last = "", 0
+    for k, c in spots:
+        j = at.get(k, len(b))
+        if j <= last or (0 < j < len(b) and b[j - 1].isascii() and b[j].isascii() and pos[j] == pos[j - 1] + 1):
+            continue  # 不要切在英文單字中間
+        out += fine[pos[last]:pos[j - 1] + 1].strip() + c
+        last = j
+    return out + (fine[pos[last]:].strip() if last < len(b) else "")
 
 
 class Leveler:
@@ -145,7 +172,19 @@ class Recognizer:
         return bool(re.search("[\uac00-\ud7a3]", t)) and not re.search("[\u4e00-\u9fff]", t)
 
     def _load_hq(self):
-        """韓文高精準模型：在背景載入，載好之前先用 SenseVoice 出字幕"""
+        """高精準模型：在背景載入，載好之前先用 SenseVoice 出字幕"""
+        if models.use_accent(self.cfg) and models.ready("accent") and not saving(self.cfg):
+            try:
+                import sherpa_onnx
+                d = models.group_dir("accent")
+                hq = sherpa_onnx.OfflineRecognizer.from_fire_red_asr(
+                    encoder=str(d / "encoder.int8.onnx"), decoder=str(d / "decoder.int8.onnx"), tokens=str(d / "tokens.txt"),
+                    num_threads=_thr(self.cfg, 4))
+                if self.running:
+                    self.hq = hq
+            except Exception as e:
+                self.on_notice(f"中文口音模型無法載入，改用一般模型：{e}")
+            return
         if not models.use_qwen(self.cfg["lang"], self.cfg.get("ko_hq", False)) or not models.ready("qwen"):
             return
         try:
@@ -331,21 +370,30 @@ class Recognizer:
                 # 排隊超過 6 秒：這句先用快的模型，不要越拖越慢
                 t = ""
                 hq = self.hq if wait < 6 else None
+                rough = ""
+                if hq is not None and self.ear is not None:  # 翻成韓文：先用快的確認是中文，再用口音較準的重聽
+                    rough, l = decode(seg)
+                    if not useful(rough) or HANGUL.search(rough) or KANA.search(rough) or self._korean(seg):
+                        hq = None
+                        t = rough
                 if hq is not None:
                     t0 = time.time()
                     t, l = decode(seg, hq)
+                    if rough:
+                        n, k = (sum(c.isalnum() for c in x) for x in (t, rough))
+                        t = punct(t.lower(), rough) if k <= 2 * n and n <= 2 * k + 2 else rough
                     used = time.time() - t0
                     # 比講話還慢，字幕會越拖越後面：連續三句就改回快的模型
                     slow = slow + 1 if used > max(2.5, len(seg) / 16000) else 0
                     if slow >= 3:
                         self.hq = None
-                        self.on_notice("這台電腦跑韓文高精準模型太慢，已自動改用一般模型")
+                        self.on_notice("這台電腦跑高精準模型太慢，已自動改用一般模型")
                 if not useful(t):
                     # 日文前後補 0.5 秒靜音比較準（實測字錯誤率 9.8%→8.5%）；韓文補了反而變差，不補
                     t, l = decode(np.concatenate([half, seg, half]) if self.cfg["lang"] == "ja" else seg)
                 if not useful(t) and len(seg) < 24000 and not taigi and not whisper:
                     t, l = decode(np.concatenate([half, seg, half]))  # 很短的喊話常被聽成日文或空白：補靜音再聽一次
-                if useful(t) and not self._korean(seg):
+                if useful(t) and (rough or not self._korean(seg)):
                     self.count += 1
                     self.on_final(t, l, len(seg) / 16000)
             except Exception as e:

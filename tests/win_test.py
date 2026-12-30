@@ -198,11 +198,17 @@ with wave.open(str(wav)) as w:
     zx = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
 x = np.concatenate([zx, np.zeros(16000, np.float32), old_x, np.zeros(16000, np.float32)])
 shown.clear(); c.start(); t0 = time.time()
-while time.time() - t0 < 180 and len(shown) < 3:
+while time.time() - t0 < 240 and not (len(shown) >= 3 and c.asr.hq):
     QTest.qWait(200)
 p.show_diag()
 print("翻成韓文", f"{time.time() - t0:.0f}s", shown, p.status.text(), p.diag.text(), flush=True)
-assert len(shown) >= 3 and c.asr.ear and all(HANGUL(k) and not HANGUL(o) and "9點" in o for o, k in shown)
+assert len(shown) >= 3 and c.asr.ear and all(HANGUL(k) and not HANGUL(o) and ("9點" in o or "九點" in o) for o, k in shown)
+assert models.ready("accent") and c.asr.hq  # 口音模型真的用正式下載器抓到、載得起來
+n = len(shown); t0 = time.time()
+while time.time() - t0 < 60 and len(shown) < n + 2:
+    QTest.qWait(200)
+print("口音模型", shown[n:], flush=True)
+assert len(shown) > n and all(HANGUL(k) and not HANGUL(o) for o, k in shown[n:])
 x = old_x
 off()
 p.set_target("zh")

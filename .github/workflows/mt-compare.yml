@@ -125,3 +125,15 @@ jobs:
         run: |
           pip install -q "numpy<2.3" sherpa-onnx soundfile soxr pyarrow pypinyin
           python tests/accentzh.py
+  accentmix:
+    if: inputs.what == 'accentmix'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - env: { LOCALAPPDATA: /home/runner }
+        run: |
+          pip install -q "numpy<2.3" sherpa-onnx soundfile soxr pyarrow PySide6
+          curl -fsSL -o assets/silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+          python tests/accentmix.py

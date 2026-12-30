@@ -70,6 +70,7 @@ DEFAULTS = {
     "hymt": True,            # 整句用 Hy-MT2 翻譯（內建；還沒下載時先用 NLLB）
     "split_spk": True,       # 依說話的人拆句
     "ko_hq": False,          # 韓文整句用 Qwen3-ASR（較準、較吃 CPU）
+    "zh_hq": True,           # 翻成韓文時，中文整句用 FireRedASR2（各地口音較準）
     "glossary": "",          # 自訂詞庫，一行一個「原文=中文」
     "glossary_ver": 0,       # 內建遊戲用語已補到第幾版
     "topic": "",             # 內容說明（給 Gemini 參考，例如 HIT2 遊戲語音）

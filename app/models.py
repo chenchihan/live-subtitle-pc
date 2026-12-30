@@ -28,16 +28,24 @@ GROUPS = {
     "qwen": ("csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
              ["conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx",
               "tokenizer/merges.txt", "tokenizer/vocab.json", "tokenizer/tokenizer_config.json"]),
+    # 中文口音高精準辨識 FireRedASR2（Apache 2.0），由 .github/workflows/accent-model.yml 發佈
+    "accent": ("https://github.com/chenchihan/live-subtitle-pc/releases/download/accent-model-v1",
+               ["tokens.txt", "encoder.int8.onnx", "decoder.int8.onnx"]),
     # 高品質翻譯（Apache 2.0），用 llama.cpp 執行
     "hymt": ("tencent/Hy-MT2-1.8B-GGUF", ["Hy-MT2-1.8B-Q4_K_M.gguf"]),
 }
 BASE = ["asr", "mt"]
-SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940, "hymt": 1080}
-NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準", "hymt": "高品質翻譯"}
+SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940, "hymt": 1080, "accent": 1300}
+NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準", "hymt": "高品質翻譯", "accent": "中文口音"}
 
 
 def use_qwen(lang: str, ko_hq: bool = False) -> bool:
     return lang == "ko" and ko_hq
+
+
+def use_accent(cfg) -> bool:
+    """翻成韓文時，整句中文用口音較準的模型；遊戲模式不用（省 CPU）"""
+    return cfg["target"] == "ko" and cfg["zh_hq"]
 
 
 def extras(cfg, source: str = ""):
@@ -46,6 +54,8 @@ def extras(cfg, source: str = ""):
     out = ["hymt"] if cfg["hymt"] and translating(cfg) else []
     if use_qwen(cfg["lang"], cfg["ko_hq"]) and (source or cfg["source"]) != "screen":
         out.append("qwen")
+    if use_accent(cfg) and (source or cfg["source"]) != "screen":
+        out.append("accent")
     return out
 
 

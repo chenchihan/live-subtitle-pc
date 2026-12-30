@@ -1,0 +1,14 @@
+# 手動執行一次：把 sherpa-onnx 轉好的 FireRedASR2（Apache 2.0）拆成單檔放到發布頁，程式才能續傳下載
+name: accent-model
+on: workflow_dispatch
+permissions: { contents: write }
+jobs:
+  up:
+    runs-on: ubuntu-latest
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          curl -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26.tar.bz2 | tar xj
+          cd sherpa-onnx-fire-red-asr2-*; ls -la; du -sm .; sha256sum *.onnx tokens.txt
+          gh release create accent-model-v1 -R ${{ github.repository }} --prerelease --title "中文口音高精準辨識模型（程式會自動下載）" \
+            --notes "FireRedASR2-AED int8（Apache 2.0，FireRedTeam），由 sherpa-onnx 轉檔，內容未修改。程式需要時會自動下載，不用手動下載。" encoder.int8.onnx decoder.int8.onnx tokens.txt

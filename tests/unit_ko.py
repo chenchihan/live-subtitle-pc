@@ -25,6 +25,8 @@ assert "阿豪" in H and "小明明" in H and "陳曦" not in H
 for a, b in {"黃出來了": "王出來了", "我們工匯今天打公成": "我們公會今天打攻城", "陳西往7點走": "晨曦往7點走", "不落機快出了": "布洛基快出了", "王7點走": "往7點走", "誰搶味道": "誰搶尾刀",
              "這個味道很好": "這個味道很好", "他是工程師": "他是工程師", "這不是我的": "這不是我的", "黃先生出來了": "黃先生出來了", "如果只會打四星": "如果只會打四星"}.items():
     assert hear.fix(a, H) == b, (a, hear.fix(a, H))
+from app.asr import punct
+assert punct("补师呢快点补我", "不是呢？快点补我。") == "补师呢？快点补我。"
 # 介面
 from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QLabel, QLineEdit
 from app import main as m, models

@@ -699,6 +699,10 @@ class Panel(QWidget):
         hq = QCheckBox("韓文高精準辨識（很吃 CPU，通常不需要）", checked=cfg["ko_hq"])
         hq.toggled.connect(lambda x: (self.set_restart("ko_hq", x), self.lang_note(), self.refresh_model()))
         gl.addWidget(hq)
+        acc = self.acc_box = QCheckBox("中文口音高精準辨識（翻成韓文時用，每句約多 1 秒）", checked=cfg["zh_hq"])
+        acc.toggled.connect(lambda x: (self.set_restart("zh_hq", x), self.refresh_model()))
+        acc.setVisible(cfg["target"] == "ko")
+        gl.addWidget(acc)
         gem = QCheckBox("Gemini 輔助翻譯（要自己申請免費金鑰）", checked=cfg["gemini_tr"])
         gem_box = QWidget()
         gb = QVBoxLayout(gem_box)
@@ -804,6 +808,7 @@ class Panel(QWidget):
         c.cfg.set_target(k)
         for w in (self.lang_box, self.lang_title):
             w.setVisible(k == "zh")
+        self.acc_box.setVisible(k == "ko")
         self.restyle()
         self.lang_note()
         self.refresh()
@@ -975,6 +980,8 @@ class Panel(QWidget):
             out.append(f"已辨識 {a.count} 句")
             if self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
                 out.append("韓文高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
+        if c.running and a and models.use_accent(c.cfg):
+            out.append("中文口音高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
         if c.running and translating(c.cfg):
             out.append("高品質翻譯：" + (f"使用中（約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if models.ready("hymt") and not c.llm.failed else "還沒下載，先用一般翻譯" if not models.ready("hymt") else "無法使用"))
         if c.running and c.gem.enabled():
