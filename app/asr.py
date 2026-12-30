@@ -370,6 +370,8 @@ class Recognizer:
                 # 排隊超過 6 秒：這句先用快的模型，不要越拖越慢
                 t = ""
                 hq = self.hq if wait < 6 else None
+                if self.ear is not None and len(seg) < 20000:
+                    hq = None  # 一秒左右的短句，口音模型沒有比較準（實測 13.5% 對 12.3%），用快的就好
                 rough = ""
                 if hq is not None and self.ear is not None:  # 翻成韓文：先用快的確認是中文，再用口音較準的重聽
                     rough, l = decode(seg)
