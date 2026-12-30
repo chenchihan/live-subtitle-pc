@@ -47,6 +47,9 @@ def _dec(v: str) -> str:
 
 DEFAULTS = {
     "lang": "auto",          # 見 LANGS
+    "target": "zh",          # 翻譯成：zh 繁體中文 / ko 韓文（反過來聽中文）
+    "lang_zh": "auto",       # 切到韓文時，記住原本選的語言，切回來還原
+    "ui": "zh",              # 介面語言 zh / ko
     "bilingual": True,       # 原文在上、中文在下
     "font": 0,               # 0 黑體 1 明體 2 粗黑體
     "size": 30,              # 中文字級（px）
@@ -77,6 +80,14 @@ DEFAULTS = {
 _FILE = DATA_DIR / "config.json"
 
 
+def korean_windows() -> bool:
+    try:
+        import ctypes
+        return ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x12
+    except Exception:
+        return False
+
+
 class Config(dict):
     def __init__(self):
         super().__init__(DEFAULTS)
@@ -86,6 +97,9 @@ class Config(dict):
                 if k in data:
                     data[k] = _dec(data[k])
             self.update(data)
+        except FileNotFoundError:
+            if korean_windows():  # 韓國隊友第一次開：直接是韓文介面、翻成韓文
+                self.update(ui="ko", target="ko", lang="zh")
         except Exception:
             pass
         if self["only_proc"] == "tab:":  # 舊版的「瀏覽器單一分頁」選項：現在改由分頁上的圖示自動切換
@@ -104,6 +118,17 @@ class Config(dict):
         if self["glossary_ver"] < glossary.GAME_VER:
             self["glossary"] = glossary.with_game_terms(self["glossary"])
             self.set("glossary_ver", glossary.GAME_VER)
+
+    def set_target(self, to: str):
+        """切換翻譯方向：翻成韓文時固定聽中文，切回中文就還原原本選的語言"""
+        if to == self["target"]:
+            return
+        if to == "ko":
+            self["lang_zh"], self["lang"] = self["lang"], "zh"
+        else:
+            self["lang"] = self["lang_zh"]
+        self["target"] = to
+        self.save()
 
     def set(self, k, v):
         self[k] = v
@@ -157,6 +182,11 @@ def apply_priority(cfg):
         psutil.Process().nice(low if saving(cfg) else normal)
     except Exception:
         pass
+
+
+def translating(cfg) -> bool:
+    """需不需要翻譯模型（中文→中文只要簡轉繁）"""
+    return cfg["target"] == "ko" or cfg["lang"] not in ("zh", "yue", "nan")
 
 
 def need_whisper(lang: str) -> bool:

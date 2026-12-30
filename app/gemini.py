@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 
 from .config import LANG_LABEL
-from . import glossary, s2t
+from . import glossary, s2t, zhko
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 BACKUP_MODEL = "gemma-4-26b-a4b-it"
@@ -28,6 +28,7 @@ class GeminiTranslator:
         self.cfg = cfg
         self.on_notice = on_notice
         self.history = []        # 最近幾句（原文, 中文），給上下文
+        self.to = cfg["target"]
         self.cache = {}          # 翻過的句子（只在記憶體，關掉程式就沒了）
         self.pause = {}          # 模型 → 暫停到什麼時候
         self.why = {}            # 模型 → 暫停原因（給設定視窗顯示）
@@ -51,6 +52,15 @@ class GeminiTranslator:
         return s + (f"（{'、'.join(off)}）" if off else "")
 
     def _prompt(self, text, lang):
+        if self.cfg["target"] == "ko":
+            p = ("把這句中文語音字幕（可能夾雜英文）翻成韓文：自然的口語，用해요체，只回翻譯，不要註解或引號，不要留下中文字；"
+                 "語音辨識可能有錯字，依讀音和上下文推測。\n")
+            topic = self.cfg.get("topic", "").strip()[:100]
+            p += f"情境：{topic}\n" if topic else ""
+            found = zhko.hits(zhko.terms(self.cfg.get("glossary", "")), text)
+            p += "用語：" + "、".join(f"{a}={b}" for a, b in found) + "\n" if found else ""
+            p += "前文：" + " / ".join(f"{a}→{b}" for a, b in self.history) + "\n" if self.history else ""
+            return p + "句子：" + text
         src = "外語" if lang in ("auto", "multi") else LANG_LABEL.get(lang, "外語")
         p = (f"把這句{src}語音字幕翻成台灣繁體中文：口語自然，只回翻譯，不要註解或引號，不要夾雜外文單字；"
              "人名、暱稱、遊戲 ID 照原文。語音辨識可能有錯字，依讀音和上下文推測。\n")
@@ -71,7 +81,10 @@ class GeminiTranslator:
         text = text.strip()
         if not self.enabled() or not text:
             return None
-        k = (lang, re.sub(r"\W+", "", text).lower())
+        to = self.cfg["target"]
+        if to != self.to:  # 切換翻譯方向：前文不能混用
+            self.to, self.history = to, []
+        k = (to, lang, re.sub(r"\W+", "", text).lower())
         if k in self.cache:
             return self.cache[k]
         for m in self.models():
@@ -79,7 +92,9 @@ class GeminiTranslator:
                 continue
             zh = self._ask(m, self._prompt(text, lang), timeout)
             if zh:
-                zh = s2t.convert(zh)
+                zh = zhko.clean(zh, text) if to == "ko" else s2t.convert(zh)
+                if not zh:
+                    return None
                 self.last = m
                 self.history = (self.history + [(text, zh)])[-4:]
                 if len(self.cache) > 3000:

@@ -5,6 +5,8 @@
 - 辨識：[SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（透過 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)），中／英／日／韓／粵，自動判斷語言；其他語言（法、德、西、俄、越、泰、印尼…）用 Whisper small 多語言模型
 - **台語**：聯發科創新基地 [Breeze-ASR-26](https://huggingface.co/MediaTek-Research/Breeze-ASR-26)（Whisper large-v2 微調），聽台語直接寫成中文字，可夾雜華語；選「台語」時才下載（約 1.6GB），建議 8 核心以上的電腦
 - 翻譯：騰訊 [Hy-MT2](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF)，備援 Meta [NLLB-200](https://huggingface.co/facebook/nllb-200-distilled-600M)（CTranslate2 int8），20 多種語言 → 繁中，再用 OpenCC 轉台灣用語
+- **反過來翻成韓文**：主畫面「翻譯方向」切到「翻成韓文」，就會聽中文（夾雜英文也可以）出韓文字幕；介面可以切換成韓文，韓文 Windows 第一次開啟會自動設好
+- 中文聽錯的同音字（各地口音）會依遊戲用語和自訂詞庫的名字修正；讀音表與常用詞整理自 pypinyin、jieba（皆為 MIT 授權）
 - **讀畫面字幕**：影片本身有字幕（YouTube CC、遊戲字幕）時，直接讀字幕文字（[RapidOCR](https://github.com/RapidAI/RapidOCR)）再翻譯，可自動找字幕位置或手動框選
 - 全部在電腦上執行，不上傳、免費、不限次數
 - 一次一句、一定一行，可中文＋原文雙語；三種字型、字級、底色、點擊穿透

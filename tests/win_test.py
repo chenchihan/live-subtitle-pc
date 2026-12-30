@@ -1,6 +1,7 @@
 """CI 用（Windows）：用正式的下載器抓模型，走一遍「啟動 → 收音 → 辨識 → 翻譯 → 字幕條」，確認真的會出字幕。"""
 import faulthandler
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -180,6 +181,32 @@ while (c.alive or c.win_mode) and time.time() - t0 < 15:
 print("關掉視窗後", c.alive, c.win_mode, f"{time.time() - t0:.1f} 秒", "視窗程式", c.win and c.win.poll(), flush=True)
 assert not c.alive and not c.win_mode
 proccap.ProcessCapture = real
+# 切換成「翻成韓文」：真的模型跑一輪，再切回中文
+before = c.cfg["lang"]
+p.set_target("ko")
+assert c.cfg["lang"] == "zh"
+KO = ["敌人从左边过来了，大家小心。", "我手机快没电了，先下线。", "补师你在哪里？", "把buff先开好再进去。", "Everybody wait for me."]
+for t in KO:
+    o, k = c._to_ko(t, c.trans, False)
+    print("翻韓（備援模型）", o, "→", k, flush=True)
+    assert HANGUL(k) and not re.search("[\u4e00-\u9fff]", k), t
+assert c._to_ko("晨曦往七点走", c.trans, False)[1] == "천시, 7시로 가요"
+get(lang="zh")
+old_x = x  # 換成中文語音，中間夾韓文：中文要翻、韓文不顯示
+urllib.request.urlretrieve("https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/test_wavs/zh.wav", wav)
+with wave.open(str(wav)) as w:
+    zx = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+x = np.concatenate([zx, np.zeros(16000, np.float32), old_x, np.zeros(16000, np.float32)])
+shown.clear(); c.start(); t0 = time.time()
+while time.time() - t0 < 180 and len(shown) < 3:
+    QTest.qWait(200)
+p.show_diag()
+print("翻成韓文", f"{time.time() - t0:.0f}s", shown, p.status.text(), p.diag.text(), flush=True)
+assert len(shown) >= 3 and c.asr.ear and all(HANGUL(k) and not HANGUL(o) and "9點" in o for o, k in shown)
+x = old_x
+off()
+p.set_target("zh")
+assert c.cfg["lang"] == before
 if not os.environ.get("FULL_TEST"):
     print("win ok（略過選用模型）", flush=True)
     os._exit(0)
@@ -193,6 +220,12 @@ for t in S:
     print("翻譯", t, "→", out, flush=True)
     assert out and not HANGUL(out), t
 print(f"平均 {(time.time() - t0) / len(S):.2f} 秒", f"{c.llm.speed:.2f}", flush=True)
+c.cfg["target"] = "ko"
+for t in KO:
+    t1 = time.time(); o, k = c._to_ko(t, c.trans, False)
+    print("翻韓（Hy-MT2）", o, "→", k, f"{time.time() - t1:.2f}s", flush=True)
+    assert HANGUL(k) and not re.search("[\u4e00-\u9fff]", k), t
+c.cfg["target"] = "zh"
 steps, t0 = [], time.time()
 out = c.llm.translate("거기 통제 중이라서 들어가면 죽어요, 조심하세요.", "ko", terms, lambda z: steps.append((round(time.time() - t0, 2), z)))
 print("翻譯 邊翻邊顯示", steps[:3], "…", len(steps), "→", out, f"{time.time() - t0:.2f}s", flush=True)

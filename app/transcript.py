@@ -111,6 +111,6 @@ def export(f, kind):
     elif kind == "srt2":
         dest, text = EXPORT_DIR / f"字幕_{f.stem}_雙語.srt", to_srt(f, True)
     else:
-        dest, text = EXPORT_DIR / f"字幕_{f.stem}_中文.srt", to_srt(f, False)
+        dest, text = EXPORT_DIR / f"字幕_{f.stem}_翻譯.srt", to_srt(f, False)
     dest.write_text(text, encoding="utf-8-sig")  # 加 BOM，記事本與播放器都不會亂碼
     return dest

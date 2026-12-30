@@ -13,7 +13,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import glossary, models, s2t
+from . import glossary, models, s2t, zhko
 from .config import saving
 from .paths import asset
 
@@ -198,12 +198,21 @@ class LlmTranslator:
                         on_text(out)
         return out
 
+    def translate_ko(self, text: str, pats, on_text=None):
+        """中文 → 韓文"""
+        return self._run(zhko.prompt(text, pats, self.cfg.get("topic", "").strip()[:100]), lambda t: zhko.clean(t, text), on_text)
+
     def translate(self, text: str, lang: str, terms=(), on_text=None):
         """on_text：翻到一半就先顯示（已轉成台灣繁中、清掉外文）"""
-        if not self.ok or not text.strip():
+        if not text.strip():
             return None
         keep = [b for _, b in terms]
-        fin = lambda t: clean(s2t.convert(" ".join(t.split())), keep)
+        return self._run(prompt(text, lang, terms, self.cfg.get("topic", "").strip()[:100]),
+                         lambda t: clean(s2t.convert(" ".join(t.split())), keep), on_text)
+
+    def _run(self, content, fin, on_text):
+        if not self.ok:
+            return None
         last = [0.0]
 
         def part(t):
@@ -213,6 +222,6 @@ class LlmTranslator:
                 if zh:
                     on_text(zh)
         try:
-            return fin(self._ask(prompt(text, lang, terms, self.cfg.get("topic", "").strip()[:100]), 8, part if on_text else None))
+            return fin(self._ask(content, 8, part if on_text else None))
         except Exception:
             return None

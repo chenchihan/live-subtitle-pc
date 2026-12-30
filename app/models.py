@@ -42,7 +42,8 @@ def use_qwen(lang: str, ko_hq: bool = False) -> bool:
 
 def extras(cfg, source: str = ""):
     """選用的模型：沒下載也能用，只是翻譯或辨識比較差"""
-    out = ["hymt"] if cfg["hymt"] and cfg["lang"] not in ("zh", "yue", "nan") else []
+    from .config import translating
+    out = ["hymt"] if cfg["hymt"] and translating(cfg) else []
     if use_qwen(cfg["lang"], cfg["ko_hq"]) and (source or cfg["source"]) != "screen":
         out.append("qwen")
     return out

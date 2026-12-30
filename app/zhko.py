@@ -1,7 +1,7 @@
 """反向翻譯：中文（夾雜英文也可以）→ 韓文。詞庫、常用句、報方位、清理都在這裡，中文模式完全不會用到。"""
 import re
 
-from . import glossary, numfix, s2t
+from . import glossary, hear, numfix, s2t
 
 _HAN = re.compile(r"[\u3400-\u9fff]")
 _KO = re.compile(r"[\uac00-\ud7a3]")
@@ -18,11 +18,11 @@ _RAW = """
 大王=큰 보스
 尾刀=막타
 重生時間|復活時間=젠 타임
-重生=젠
+重生=리젠
 復活=부활
 晨曦|陳曦|陳熙|晨熙|晨希|辰曦=천시
-布洛基=브로기
-古迪=구디
+布洛基|brogy|brogi|borigy|borigi|borogi=브로기
+古迪|goody|gudi|goodi=구디
 公會戰=길드전
 公會|工會=길드
 會長=길마
@@ -32,7 +32,7 @@ _RAW = """
 盟主=맹주
 盟友=동맹
 聯盟=연합
-敵對=적대
+敵對=적
 傭兵=용병
 攻城戰|攻城=공성전
 守城=수성
@@ -81,6 +81,10 @@ _RAW = """
 分鑽|分鑽石=다이아 분배
 交易所=거래소
 課金|儲值=현질
+課了=현질했어요
+沒魔了|沒魔=마나 없어요
+魔量|藍量=마나
+cover=엄호
 無課=무과금
 抽卡=뽑기
 掉寶|掉落=드랍
@@ -97,7 +101,7 @@ _RAW = """
 伺服器=서버
 分流=채널
 維修|維護=점검
-斷線|斷了線=튕김
+斷線了|斷線=튕겼어요
 延遲=렉
 上線=접속
 攻略=공략
@@ -173,9 +177,9 @@ def hits(pats, text):
     return list(dict.fromkeys((text[a:b], ko) for a, b, ko in scan(pats, text)))
 
 
-def read(text: str) -> str:
+def read(text: str, raw: str = "") -> str:
     """辨識結果（多半是簡體）→ 修正數字、轉成台灣繁體；字幕上的原文和詞庫比對都用這個"""
-    return s2t.convert(s2t.mandarin(numfix.fix(text, "zh")))
+    return hear.fix(s2t.convert(s2t.mandarin(numfix.fix(text, "zh"))), hear.words(raw))
 
 
 _back = None
@@ -196,9 +200,15 @@ def simp(text: str) -> str:
     return "".join(_back.get(c, c) for c in text)
 
 
+_NOISE = {"嗯", "啊", "呃", "哦", "喔", "欸", "唉", "額", "我", "的", "the", "i", "a", "um", "uh", "yeah"}  # 雜音最常被寫成這些單字
+
+
 def wanted(text: str) -> bool:
     """只翻中文、英文和夾雜的句子；韓文、日文不處理"""
-    return not re.search(r"[\uac00-\ud7a3\u3041-\u30fa]", text) and any(c.isalnum() for c in text)
+    if re.search(r"[\uac00-\ud7a3\u3041-\u30fa]", text):
+        return False
+    k = _key(text)
+    return bool(k) and k not in _NOISE
 
 
 # ---------- 報方位 ----------
@@ -256,6 +266,7 @@ _SAY = """
 等一下|等等|等一下等一下|等我一下|等我|等等我|wait|wait wait=잠깐만요
 快點|快快快|快|快一點|趕快=빨리요
 快來|快過來|過來|來來來|大家過來|來這裡=빨리 오세요
+王要出了|王快出了|王要重生了|王快重生了=보스 곧 떠요
 走吧|走|走走走|出發|let's go|go|go go|go go go=갑시다
 衝|衝啊|衝衝衝=돌격
 撤退|撤|快撤|快跑|跑|跑跑跑|快跑快跑=빠져요, 빠져요

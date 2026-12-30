@@ -124,6 +124,26 @@ class Recognizer:
             )
         return rec, tg, slid
 
+    def _load_ear(self):
+        """翻成韓文時固定用「中文」辨識，短句才不會聽成別的語言；但韓國人的短句也會被硬聽成中文，
+        所以另外載一份自動偵測，只用來檢查短句是不是韓文"""
+        self.ear = None
+        if self.cfg.get("target") != "ko":
+            return
+        import sherpa_onnx
+        d = models.group_dir("asr")
+        self.ear = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+            model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"), num_threads=2, use_itn=True, language="")
+
+    def _korean(self, x) -> bool:
+        if self.ear is None or len(x) > 16000 * 3:
+            return False
+        s = self.ear.create_stream()
+        s.accept_waveform(16000, x)
+        self.ear.decode_stream(s)
+        t = TAG.sub("", s.result.text)
+        return bool(re.search("[\uac00-\ud7a3]", t)) and not re.search("[\u4e00-\u9fff]", t)
+
     def _load_hq(self):
         """韓文高精準模型：在背景載入，載好之前先用 SenseVoice 出字幕"""
         if not models.use_qwen(self.cfg["lang"], self.cfg.get("ko_hq", False)) or not models.ready("qwen"):
@@ -151,6 +171,7 @@ class Recognizer:
         except Exception as e:
             self.on_notice(f"辨識模型載入失敗：{e}")
             return
+        self._load_ear()
         lock = threading.Lock()  # SenseVoice 兩個執行緒共用
 
         def decode(x, r=None):
@@ -324,7 +345,7 @@ class Recognizer:
                     t, l = decode(np.concatenate([half, seg, half]) if self.cfg["lang"] == "ja" else seg)
                 if not useful(t) and len(seg) < 24000 and not taigi and not whisper:
                     t, l = decode(np.concatenate([half, seg, half]))  # 很短的喊話常被聽成日文或空白：補靜音再聽一次
-                if useful(t):
+                if useful(t) and not self._korean(seg):
                     self.count += 1
                     self.on_final(t, l, len(seg) / 16000)
             except Exception as e:

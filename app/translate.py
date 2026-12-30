@@ -2,7 +2,7 @@
 import re
 import threading
 
-from . import glossary, models, phrases, s2t
+from . import glossary, models, phrases, s2t, zhko
 
 NLLB = {
     "en": "eng_Latn", "ja": "jpn_Jpan", "ko": "kor_Hang",
@@ -108,17 +108,31 @@ class Translator:
                 return zh
         return self._nllb(text, lang)  # 沒用到詞庫，或代號被翻掉了：照原文翻
 
+    def translate_ko(self, text: str, pats) -> str:
+        """中文 → 韓文"""
+        masked, codes = zhko.mask(text, pats)
+        ko = zhko.unmask(self._ko(masked), codes) if codes else None
+        return ko or self._ko(text)
+
+    def _ko(self, text: str) -> str:
+        ps = pieces(zhko.simp(text), "zh")
+        outs = self._batch([p for p, _ in ps], "zho_Hans" if re.search("[\u4e00-\u9fff]", text) else "eng_Latn", "kor_Hang") if ps else []
+        return " ".join(o.strip() for o in outs if o.strip())
+
     def _nllb(self, text: str, lang: str) -> str:
         src = NLLB.get(lang, "eng_Latn")
         ps = pieces(text, lang)
         if not ps:
             return ""
-        with self._lock:
-            batch = [[src] + self._sp.encode(p, out_type=str) + ["</s>"] for p, _ in ps]
-            # 實測：NLLB 輸出「簡體」比直接輸出繁體完整很多（繁體常漏翻），所以先翻簡體再轉台灣繁體
-            r = self._tr.translate_batch(batch, target_prefix=[["zho_Hans"]] * len(batch), beam_size=4,
-                                         max_decoding_length=160, repetition_penalty=1.1,
-                                         disable_unk=True)  # 不會的字不要輸出「⁇」
-            outs = [tidy(self._sp.decode(x.hypotheses[0][1:])) for x in r]
+        # 實測：NLLB 輸出「簡體」比直接輸出繁體完整很多（繁體常漏翻），所以先翻簡體再轉台灣繁體
+        outs = [tidy(o) for o in self._batch([p for p, _ in ps], src, "zho_Hans")]
         zh = "".join(o + ("" if o[-1] in "？！" else sep) for o, (_, sep) in zip(outs, ps) if o).rstrip("。，")
         return s2t.convert(zh)
+
+    def _batch(self, ps, src, to):
+        with self._lock:
+            batch = [[src] + self._sp.encode(p, out_type=str) + ["</s>"] for p in ps]
+            r = self._tr.translate_batch(batch, target_prefix=[[to]] * len(batch), beam_size=4,
+                                         max_decoding_length=160, repetition_penalty=1.1,
+                                         disable_unk=True)  # 不會的字不要輸出「⁇」
+            return [self._sp.decode(x.hypotheses[0][1:]) for x in r]

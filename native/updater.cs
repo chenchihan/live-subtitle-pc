@@ -17,9 +17,13 @@ using System.Windows.Forms;
 
 static class Updater
 {
-    const string App = "LiveSubtitle.exe", Title = "即時繁中字幕 更新程式";
+    const string App = "LiveSubtitle.exe", NameZh = "即時繁中字幕 更新程式";
     const int MinBuild = 23;
     static bool quiet;
+    // 韓文 Windows 顯示韓文
+    static readonly bool Ko = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ko";
+    static string T(string zh, string ko) { return Ko && !quiet ? ko : zh; }
+    static readonly string Title = Ko ? "실시간 자막 업데이트" : NameZh;
 
     static int Say(string t, int code)
     {
@@ -87,7 +91,7 @@ static class Updater
         if (hit.Count == 1) return hit[0];
         if (hit.Count > 1) return Pick(hit);
         // 4. 找不到：自己選
-        using (OpenFileDialog o = new OpenFileDialog { Title = "找不到程式，請選擇 LiveSubtitle.exe", Filter = "LiveSubtitle.exe|LiveSubtitle.exe" })
+        using (OpenFileDialog o = new OpenFileDialog { Title = T("找不到程式，請選擇 LiveSubtitle.exe", "프로그램을 찾지 못했어요. LiveSubtitle.exe를 골라 주세요"), Filter = "LiveSubtitle.exe|LiveSubtitle.exe" })
             return o.ShowDialog() == DialogResult.OK ? Path.GetDirectoryName(o.FileName) : null;
     }
 
@@ -95,11 +99,11 @@ static class Updater
     {
         using (Form f = new Form { Text = Title, ClientSize = new Size(620, 260), StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, Font = new Font("Microsoft JhengHei UI", 10) })
         {
-            Label l = new Label { Text = "找到好幾份程式，請選你平常用的那一份：", Dock = DockStyle.Top, Height = 34, Padding = new Padding(8) };
+            Label l = new Label { Text = T("找到好幾份程式，請選你平常用的那一份：", "프로그램이 여러 개 있어요. 평소 쓰는 것을 골라 주세요:"), Dock = DockStyle.Top, Height = 34, Padding = new Padding(8) };
             ListBox b = new ListBox { Dock = DockStyle.Fill, HorizontalScrollbar = true };
-            foreach (string d in hit) b.Items.Add("build " + (Build(d) == 0 ? "舊版" : Build(d).ToString()) + "　" + d);
+            foreach (string d in hit) b.Items.Add("build " + (Build(d) == 0 ? T("舊版", "이전 버전") : Build(d).ToString()) + "　" + d);
             b.SelectedIndex = 0;
-            Button ok = new Button { Text = "更新這一份", Dock = DockStyle.Bottom, Height = 42, DialogResult = DialogResult.OK };
+            Button ok = new Button { Text = T("更新這一份", "이것을 업데이트"), Dock = DockStyle.Bottom, Height = 42, DialogResult = DialogResult.OK };
             f.Controls.Add(b); f.Controls.Add(l); f.Controls.Add(ok);
             f.AcceptButton = ok;
             return f.ShowDialog() == DialogResult.OK ? hit[b.SelectedIndex] : null;
@@ -132,18 +136,18 @@ static class Updater
         int k = Array.IndexOf(args, "/dir");
         string dir = k >= 0 && k + 1 < args.Length ? args[k + 1] : Find();
         if (dir == null) return 1;
-        if (!IsApp(dir)) return Say("這個資料夾裡沒有完整的程式：\n" + dir, 1);
+        if (!IsApp(dir)) return Say(T("這個資料夾裡沒有完整的程式：\n", "이 폴더에는 프로그램이 없어요:\n") + dir, 1);
         int cur = Build(dir);
         if (cur < MinBuild)
-            return Say("你的版本太舊，不能用更新檔，請下載一次完整版 LiveSubtitlePC.zip。\n\n" + dir, 2);
+            return Say(T("你的版本太舊，不能用更新檔，請下載一次完整版 LiveSubtitlePC.zip。\n\n", "버전이 너무 오래됐어요. 전체 버전 LiveSubtitlePC.zip을 받아 주세요.\n\n") + dir, 2);
 
         using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("update.zip"))
         using (ZipArchive z = new ZipArchive(s, ZipArchiveMode.Read))
         {
             string to;
             using (StreamReader r = new StreamReader(z.GetEntry("_internal/assets/build.txt").Open())) to = r.ReadToEnd().Trim();
-            if (cur > int.Parse(to)) return Say("你的版本（build " + cur + "）已經比這個更新檔（build " + to + "）新，不用更新。", 0);
-            if (!quiet && MessageBox.Show("要更新這一份程式嗎？\n\n" + dir + "\nbuild " + cur + " → build " + to + "\n\n會先關閉字幕程式，更新完自動打開。設定、詞庫、模型都不會變。",
+            if (cur > int.Parse(to)) return Say(T("你的版本（build " + cur + "）已經比這個更新檔（build " + to + "）新，不用更新。", "지금 버전(build " + cur + ")이 이 업데이트(build " + to + ")보다 새로워서 업데이트하지 않아도 돼요."), 0);
+            if (!quiet && MessageBox.Show(T("要更新這一份程式嗎？\n\n", "이 프로그램을 업데이트할까요?\n\n") + dir + "\nbuild " + cur + " → build " + to + T("\n\n會先關閉字幕程式，更新完自動打開。設定、詞庫、模型都不會變。", "\n\n자막 프로그램을 닫고 업데이트한 뒤 자동으로 다시 열어요. 설정, 단어장, 모델은 그대로예요."),
                 Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 1;
 
             string bak = Path.Combine(dir, "_更新備份", "build" + cur + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
@@ -176,11 +180,11 @@ static class Updater
             {
                 foreach (string rel in done)
                     try { string o = Path.Combine(bak, rel); if (File.Exists(o)) File.Copy(o, Path.Combine(dir, rel), true); } catch { }
-                return Say("更新失敗，已還原成原本的版本。\n\n" + ex.Message + (ex is UnauthorizedAccessException ? "\n\n沒有寫入權限：請在更新檔上按右鍵 →「以系統管理員身分執行」。" : ""), 3);
+                return Say(T("更新失敗，已還原成原本的版本。\n\n", "업데이트하지 못해 원래 버전으로 되돌렸어요.\n\n") + ex.Message + (ex is UnauthorizedAccessException ? T("\n\n沒有寫入權限：請在更新檔上按右鍵 →「以系統管理員身分執行」。", "\n\n쓰기 권한이 없어요. 업데이트 파일을 오른쪽 클릭 → 「관리자 권한으로 실행」을 눌러 주세요.") : ""), 3);
             }
             if (quiet) { Console.WriteLine("OK " + cur + " -> " + to); return 0; }
             Process.Start(new ProcessStartInfo(Path.Combine(dir, App)) { WorkingDirectory = dir, UseShellExecute = true });
-            return Say("更新完成（build " + to + "），程式已重新打開。", 0);
+            return Say(T("更新完成（build " + to + "），程式已重新打開。", "업데이트 완료 (build " + to + "). 프로그램을 다시 열었어요."), 0);
         }
     }
 }

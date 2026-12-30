@@ -8,14 +8,16 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSlider, QStyle, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import glossary, hotkey, kspace, models, names, numfix, phrases, s2t, transcript, webwin
+from . import glossary, hear, hotkey, kspace, models, names, numfix, phrases, s2t, transcript, webwin
 from .audio import LoopbackCapture
-from .config import LANG_LABEL, LANGS, Config, need_whisper, saving
+from .config import LANG_LABEL, LANGS, Config, need_whisper, saving, translating
+from . import i18n, zhko
+from .i18n import L
 from .proccap import BROWSERS
 from .overlay import FONTS, SubtitleWindow
 from .paths import DATA_DIR, APP_NAME, EXPORT_DIR, VERSION, BUILD, asset
@@ -46,6 +48,7 @@ class Bridge(QObject):
 class Controller:
     def __init__(self, app):
         self.cfg = Config()
+        i18n.LANG = self.cfg["ui"]
         apply_priority(self.cfg)
         self.app = app
         self.b = Bridge()
@@ -160,7 +163,7 @@ class Controller:
                 pass
             return False
 
-        if self.cfg["lang"] not in ("zh", "yue", "nan"):
+        if translating(self.cfg):
             self.llm.ensure()
 
         def boot():
@@ -292,6 +295,40 @@ class Controller:
         zh = phrases.splice(text, run, lang) if lang in ("ko", "ja") else run(text)
         return clean(zh, [b for _, b in terms]) or ""
 
+    def _to_ko(self, text, tr, live):
+        """聽到中文（可以夾雜英文）→（中文原文, 韓文）；不是中文、英文就回 None"""
+        text = zhko.read(text, self.cfg["glossary"])
+        if not zhko.wanted(text):
+            return None
+        pats = zhko.terms(self.cfg["glossary"])
+        ko = zhko.direct(text, pats)
+        if ko:
+            return text, ko
+        head, body = zhko.lead(text)
+        waiting = lambda: sum(j[0] == "final" for j in list(self.tq.queue))
+
+        def show(t):
+            if live:
+                if waiting():  # 整句已經講完：馬上讓路
+                    raise InterruptedError
+            elif not self._live_shown or len(t) >= self._live_len:
+                self.b.live.emit(text, head + t)
+                self._live_shown = True
+        if not live:
+            ko = self.gem.translate(body, "zh", 1.5 if self.cfg["video"] else 2.5 if self.llm.ok else 6)
+        if not ko and self.llm.ok:
+            if live and saving(self.cfg):
+                return None
+            ko = None if not live and waiting() > 2 else self.llm.translate_ko(body, pats, show)
+            if live and not ko:
+                return None
+        if not ko and tr:
+            ko = zhko.clean(tr.translate_ko(body, pats), body)
+        if not ko:
+            return text, ""
+        miss = [] if live else zhko.lost(body, ko)
+        return text, head + ko + (f" ({', '.join(miss)})" if miss else "")
+
     _live_llm = _live_next = 0.0
     _live_done = _live_len = utt = 0
 
@@ -309,6 +346,13 @@ class Controller:
                     self._live_done, utt, began = lv[0], self.utt, time.time()
                     _, text, tag = lv
                     tr = self.trans  # 先取一份，避免切換遊戲模式時中途被清掉
+                    if self.cfg["target"] == "ko":
+                        got = self._to_ko(text, tr, True)
+                        self._live_next = time.time() + min(1.5, time.time() - began)
+                        if got and got[1] and utt == self.utt:
+                            self.b.live.emit(*got)
+                            self._live_shown, self._live_len = True, len(got[1])
+                        continue
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
                     text = numfix.fix(text, lang)
@@ -319,7 +363,7 @@ class Controller:
                     if one is None and lang in ("ko", "ja"):
                         one = phrases.whole(text, lang)  # 常用句：直接用內建的正確翻譯
                     if lang == "zh":
-                        zh = glossary.zh_names(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), terms)
+                        zh = glossary.zh_names(hear.fix(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), hear.words(self.cfg["glossary"])), terms)
                     elif one:
                         zh = one
                     elif self.llm.ok:
@@ -345,6 +389,14 @@ class Controller:
                 else:
                     _, text, tag, dur = job
                     tr = self.trans
+                    if self.cfg["target"] == "ko":
+                        got = self._to_ko(text, tr, False)
+                        if got:
+                            if got[1]:
+                                self.b.final.emit(*got, self._live_shown)
+                            self.log.add(*got, dur)
+                        self._live_shown, self._live_len = False, 0
+                        continue
                     terms = glossary.parse(self.cfg["glossary"])
                     lang = lang_of(tag, text, self.cfg["lang"])
                     text = numfix.fix(text, lang)
@@ -367,7 +419,7 @@ class Controller:
                         behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 2  # 塞車時先用快的
                         zh = (None if behind else self.llm.translate(text, lang, terms, partial)) or self._nllb(tr, text, lang, terms)
                     if lang == "zh":
-                        zh = glossary.zh_names(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), terms)
+                        zh = glossary.zh_names(hear.fix(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), hear.words(self.cfg["glossary"])), terms)
                     elif zh and self.source() == "audio":
                         miss = numfix.lost(text, zh)  # 數字被翻掉了：補在後面，不要漏掉方位
                         if miss:
@@ -400,6 +452,14 @@ def make_icon(on=False):
     return QIcon(pm)
 
 
+def say(w, text):
+    """顯示文字並記住中文原文，切換介面語言時才能重寫"""
+    if w.property("zh") != text:
+        w.setProperty("zh", text)
+    if w.text() != L(text):
+        w.setText(L(text))
+
+
 class Panel(QWidget):
     def __init__(self, c: Controller):
         super().__init__()
@@ -407,17 +467,18 @@ class Panel(QWidget):
         c.panel = self
         self._auto_start = False
         cfg = c.cfg
-        self.setWindowTitle(f"{APP_NAME} 電腦版 v{VERSION}{BUILD}")
+        self.setWindowTitle(f"{L(APP_NAME)} v{VERSION}{BUILD}")
         self.setWindowIcon(make_icon(True))
         self.resize(520, 820)
         self.setStyleSheet("""
-            QWidget{font-family:'Microsoft JhengHei UI';font-size:14px}
+            QWidget{font-family:'Microsoft JhengHei UI','Malgun Gothic';font-size:14px}
             QGroupBox{font-weight:bold;color:#B07F00;border:1px solid #ddd;border-radius:10px;margin-top:14px;padding:12px 10px 8px}
             QGroupBox::title{subcontrol-origin:margin;left:10px;padding:0 4px}
             QPushButton{padding:8px;border-radius:8px;background:#E9EDF2;color:#1A1A1A;border:1px solid #C5CCD6}
             QPushButton:hover{background:#D7DEE8}
             QPushButton:pressed{background:#C3CCD9}
             QPushButton:disabled{background:#F2F4F7;color:#8A8F96}
+            QPushButton#pick:checked{background:#FFE9A8;border:2px solid #E0A800;font-weight:bold}
             QPushButton#main{background:#E0A800;color:#1A1A1A;font-size:16px;font-weight:bold;padding:12px;border:none}
             QPushButton#main:hover{background:#F0B800}
             QLabel#hint{color:#8A8F96;font-size:12.5px}
@@ -445,7 +506,7 @@ class Panel(QWidget):
 
             def show(on):
                 box.setVisible(on)
-                head.setText(("▾  " if on else "▸  ") + title)
+                say(head, ("▾  " if on else "▸  ") + title)
             head.toggled.connect(show)
             show(opened)
             v.addWidget(head)
@@ -467,15 +528,28 @@ class Panel(QWidget):
         gl.addWidget(hint("在任何程式按 <b>Ctrl + Alt + Z</b> 開／關字幕。字幕條可以用滑鼠拖曳；關掉這個視窗會縮到右下角的「字」圖示。"))
         v.addWidget(g)
 
-        # 平常只需要選語言
+        # 平常只需要選翻譯方向和語言
         g = QFrame(objectName="card")
         gl = QVBoxLayout(g)
-        gl.addWidget(QLabel("聽到的語言"))
-        lang = QComboBox()
+        gl.addWidget(QLabel("翻譯方向"))
+        row = QHBoxLayout()
+        self.to_btn = {}
+        grp = QButtonGroup(self)
+        for k, t in (("zh", "翻成中文（預設）"), ("ko", "翻成韓文（聽中文）")):
+            b = self.to_btn[k] = QPushButton(t, objectName="pick", checkable=True, checked=cfg["target"] == k)
+            b.clicked.connect(lambda _=False, k=k: self.set_target(k))
+            grp.addButton(b)
+            row.addWidget(b)
+        gl.addLayout(row)
+        self.lang_title = QLabel("聽到的語言")
+        gl.addWidget(self.lang_title)
+        lang = self.lang_box = QComboBox()
         keys = list(LANGS)
         for k in keys:
             lang.addItem(LANGS[k], k)
         lang.setCurrentIndex(keys.index(cfg["lang"]) if cfg["lang"] in keys else 0)
+        lang.setVisible(cfg["target"] == "zh")
+        self.lang_title.setVisible(cfg["target"] == "zh")
         self.lang_hint = hint("")
         lang.currentIndexChanged.connect(lambda i: (self.set_restart("lang", keys[i]), self.lang_note(), self.refresh_model()))
         gl.addWidget(lang)
@@ -486,11 +560,21 @@ class Panel(QWidget):
         lock = QCheckBox("鎖定字幕（滑鼠可以點到後面，鎖定時不能拖曳）", checked=cfg["lock"])
         lock.toggled.connect(lambda x: (cfg.set("lock", x), self.restyle()))
         gl.addWidget(lock)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("介面語言"))
+        ui = self.ui_box = QComboBox()
+        ui.addItem("繁體中文", "zh")
+        ui.addItem("한국어", "ko")
+        ui.setProperty("fixed", True)
+        ui.setCurrentIndex(cfg["ui"] == "ko")
+        ui.currentIndexChanged.connect(lambda i: self.set_ui(ui.itemData(i)))
+        row.addWidget(ui, 1)
+        gl.addLayout(row)
         v.addWidget(g)
 
         # 字幕紀錄
         gl = section("字幕紀錄", True)
-        rec = QCheckBox("自動記錄字幕（原文＋繁中，可匯出 TXT／SRT）", checked=cfg["record"])
+        rec = QCheckBox("自動記錄字幕（原文＋翻譯，可匯出 TXT／SRT）", checked=cfg["record"])
         rec.toggled.connect(lambda x: cfg.set("record", x))
         gl.addWidget(rec)
         self.tlist = QListWidget()
@@ -513,7 +597,7 @@ class Panel(QWidget):
         self._shown = None  # 目前顯示的（檔案, 大小）
         gl.addWidget(self.tabs)
         row = QHBoxLayout()
-        for t, k in (("存 TXT", "txt"), ("存 SRT 雙語", "srt2"), ("存 SRT 中文", "srt1")):
+        for t, k in (("存 TXT", "txt"), ("存 SRT 雙語", "srt2"), ("存 SRT 只要翻譯", "srt1")):
             row.addWidget(QPushButton(t, clicked=lambda _=False, k=k: self.export(k)))
         gl.addLayout(row)
         gl.addWidget(QPushButton("打開匯出資料夾", clicked=lambda: (EXPORT_DIR.mkdir(parents=True, exist_ok=True),
@@ -521,7 +605,7 @@ class Panel(QWidget):
 
         # 字幕樣式
         gl = section("字幕樣式")
-        bi = QCheckBox("中文＋原文雙語同步（原文在上，中文在下）", checked=cfg["bilingual"])
+        bi = QCheckBox("翻譯＋原文雙語同步（原文在上，翻譯在下）", checked=cfg["bilingual"])
         bi.toggled.connect(lambda x: (cfg.set("bilingual", x), self.preview()))
         gl.addWidget(bi)
         font = QComboBox()
@@ -558,7 +642,7 @@ class Panel(QWidget):
         row.addWidget(QPushButton("清除手動範圍", clicked=lambda: (cfg.set("region", None), self.relock())))
         sl.addLayout(row)
         self.scr_status = hint("")
-        sl.addWidget(hint("讀影片上原本的字幕再翻成繁中，1～3 句後會自動鎖定位置，找不準再手動框。"
+        sl.addWidget(hint("讀影片上原本的字幕再翻譯，1～3 句後會自動鎖定位置，找不準再手動框。"
                           "翻譯字幕請拖到不會蓋住原字幕的地方。第一次會自動下載文字辨識模型（約 20MB）。"))
         sl.addWidget(self.scr_status)
         gl.addWidget(self.scr_box)
@@ -656,6 +740,7 @@ class Panel(QWidget):
         # 工作列圖示
         self.tray = QSystemTrayIcon(make_icon(False), self)
         m = QMenu()
+        self.menu = m
         self.act_toggle = QAction("開始字幕", self, triggered=self.main_click)
         m.addAction(self.act_toggle)
         m.addAction(QAction("設定", self, triggered=self.show_normal))
@@ -674,6 +759,57 @@ class Panel(QWidget):
         self.refresh()
         self.refresh_model()
         self.reload_list()
+        if cfg["ui"] != "zh":
+            self.translate_ui()
+
+    def translate_ui(self):
+        """把整個設定視窗換成目前的介面語言（原本的中文記在每個元件上）"""
+        def put(w, get, set_, key="zh"):
+            if w.property(key) is None:
+                w.setProperty(key, get())
+            set_(L(w.property(key)))
+        self.setWindowTitle(f"{L(APP_NAME)} v{VERSION}{BUILD}")
+        for w in self.findChildren(QLabel) + self.findChildren(QAbstractButton) + self.menu.actions():
+            if w.text():
+                put(w, w.text, w.setText)
+        for w in self.findChildren(QLineEdit):
+            if w.placeholderText():
+                put(w, w.placeholderText, w.setPlaceholderText, "zh_hint")
+        for w in self.findChildren(QComboBox):
+            if w.property("fixed") or w is self.app_pick:
+                continue
+            put(w, lambda: [w.itemText(i) for i in range(w.count())], lambda _: None)
+            for i, t in enumerate(w.property("zh")):
+                w.setItemText(i, L(t))
+        for i, t in enumerate(("翻譯", "原文")):
+            self.tabs.setTabText(i, L(t))
+        self.tray.setToolTip(L(APP_NAME))
+        self.fill_apps()
+        self.lang_note()
+        self._shown = None
+        self.refresh()
+        self.refresh_model()
+
+    def set_ui(self, k):
+        self.c.cfg.set("ui", k)
+        i18n.LANG = k
+        self.ui_box.setCurrentIndex(k == "ko")
+        self.translate_ui()
+
+    def set_target(self, k):
+        """切換翻譯方向：翻成中文，或反過來聽中文翻成韓文"""
+        c = self.c
+        if k == c.cfg["target"]:
+            return
+        c.cfg.set_target(k)
+        for w in (self.lang_box, self.lang_title):
+            w.setVisible(k == "zh")
+        self.restyle()
+        self.lang_note()
+        self.refresh()
+        self.refresh_model()
+        if c.alive:
+            c.restart()
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -684,11 +820,12 @@ class Panel(QWidget):
 
     def slider(self, label, key, lo, hi, unit):
         row = QHBoxLayout()
-        lab = QLabel(f"{label}：{self.c.cfg[key]}{unit}")
+        lab = QLabel()
+        say(lab, f"{label}：{self.c.cfg[key]}{unit}")
         s = QSlider(Qt.Horizontal, minimum=lo, maximum=hi, value=int(self.c.cfg[key]))
 
         def changed(x):
-            lab.setText(f"{label}：{x}{unit}")
+            say(lab, f"{label}：{x}{unit}")
             self.c.cfg.set(key, x)
             self.restyle()
         s.valueChanged.connect(changed)
@@ -735,13 +872,13 @@ class Panel(QWidget):
         cur = self.c.cfg.get("only_proc", "")
         self.app_pick.blockSignals(True)
         self.app_pick.clear()
-        self.app_pick.addItem("自動（播放器或瀏覽器，推薦）", "auto")
-        self.app_pick.addItem("整台電腦（全部，包含遊戲）", "")
+        self.app_pick.addItem(L("自動（播放器或瀏覽器，推薦）"), "auto")
+        self.app_pick.addItem(L("整台電腦（全部，包含遊戲）"), "")
         names = audio_apps()
         if cur and cur != "auto" and cur not in names:
             names.insert(0, cur)
         for n in names:
-            self.app_pick.addItem(f"只聽：{n}", n)
+            self.app_pick.addItem(L(f"只聽：{n}"), n)
         self.app_pick.setCurrentIndex(max(0, self.app_pick.findData(cur)))
         self.app_pick.blockSignals(False)
 
@@ -749,30 +886,31 @@ class Panel(QWidget):
         try:
             self.c.open_window(self.url.text())
         except Exception as e:
-            QMessageBox.warning(self, APP_NAME, f"無法開啟專用視窗：{e}")
+            QMessageBox.warning(self, L(APP_NAME), L(f"無法開啟專用視窗：{e}"))
 
     def edit_glossary(self):
         cfg = self.c.cfg
         d = QDialog(self)
-        d.setWindowTitle("自訂詞庫")
+        d.setWindowTitle(L("自訂詞庫"))
         d.resize(460, 520)
         v = QVBoxLayout(d)
-        v.addWidget(QLabel("一行一個，格式：原文=中文，例如 보스=王。\n"
-                           "只寫名字、不加等號，就會照原文顯示不翻譯，例如 민수。\n"
-                           "辨識常聽錯的字也可以加，例如把聽錯的寫法也對到同一個中文。", wordWrap=True))
+        v.addWidget(QLabel(L("一行一個，格式：原文=翻譯，例如 보스=王。\n"
+                             "翻成韓文時用「中文=韓文」，例如 布洛基=브로기。\n"
+                             "只寫名字、不加等號，就會照原文顯示不翻譯，例如 민수。\n"
+                             "辨識常聽錯的字也可以加，例如把聽錯的寫法也對到同一個翻譯。"), wordWrap=True))
         box = QPlainTextEdit(cfg["glossary"])
         v.addWidget(box)
 
         def add_game():
             box.setPlainText(glossary.with_game_terms(box.toPlainText()))
-        v.addWidget(QPushButton("補回內建的韓文遊戲用語", clicked=add_game))
-        v.addWidget(QLabel("內容說明（選填，只有開 Gemini 輔助翻譯時有用）"))
+        v.addWidget(QPushButton(L("補回內建的韓文遊戲用語"), clicked=add_game))
+        v.addWidget(QLabel(L("內容說明（選填，例如在玩什麼遊戲）")))
         topic = QLineEdit(cfg["topic"])
-        topic.setPlaceholderText("例如：HIT2 遊戲的 Discord 語音，血盟成員討論打王")
+        topic.setPlaceholderText(L("例如：HIT2 遊戲的 Discord 語音，血盟成員討論打王"))
         v.addWidget(topic)
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        bb.button(QDialogButtonBox.Save).setText("儲存")
-        bb.button(QDialogButtonBox.Cancel).setText("取消")
+        bb.button(QDialogButtonBox.Save).setText(L("儲存"))
+        bb.button(QDialogButtonBox.Cancel).setText(L("取消"))
         bb.accepted.connect(d.accept)
         bb.rejected.connect(d.reject)
         v.addWidget(bb)
@@ -790,19 +928,21 @@ class Panel(QWidget):
             self.c.screen.relock()
 
     def lang_note(self):
-        if self.c.cfg["source"] == "screen":
-            self.lang_hint.setText("讀畫面支援：中、英、日、韓、俄、阿拉伯、印地、泰文，以及法德西越印尼等拉丁字母語言。"
+        if self.c.cfg["target"] == "ko":
+            say(self.lang_hint, "聽到中文就翻成韓文，夾雜的英文會一起翻；韓國人講韓文時不顯示。")
+        elif self.c.cfg["source"] == "screen":
+            say(self.lang_hint, "讀畫面支援：中、英、日、韓、俄、阿拉伯、印地、泰文，以及法德西越印尼等拉丁字母語言。"
                                    "「自動偵測」時拉丁字母一律當英文，看法文、西班牙文等請直接選該語言。")
         elif self.c.cfg["lang"] == "nan":
-            self.lang_hint.setText("台語用聯發科 Breeze-ASR-26 模型，聽台語直接寫成中文字（夾雜華語也可以）。"
+            say(self.lang_hint, "台語用聯發科 Breeze-ASR-26 模型，聽台語直接寫成中文字（夾雜華語也可以）。"
                                    "模型較大，講完一句才出字，建議 8 核心以上的電腦；第一次要下載約 1.6GB。準確度約七成，俗語、人名可能寫錯。")
         elif need_whisper(self.c.cfg["lang"]):
-            self.lang_hint.setText("這個語言用 Whisper 多語言模型（約 99 種語言），比較慢，講完一句才出字。第一次要下載約 375MB。")
+            say(self.lang_hint, "這個語言用 Whisper 多語言模型（約 99 種語言），比較慢，講完一句才出字。第一次要下載約 375MB。")
         elif self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
-            self.lang_hint.setText("邊講邊出字用 SenseVoice，整句講完改用較準的 Qwen3-ASR。整句英文或中文也會自動分辨。"
+            say(self.lang_hint, "邊講邊出字用 SenseVoice，整句講完改用較準的 Qwen3-ASR。整句英文或中文也會自動分辨。"
                                    "要下載約 940MB，還沒下載時先用一般模型；遊戲變卡就到「更多設定」把「韓文高精準辨識」關掉。")
         else:
-            self.lang_hint.setText(("選「韓文」時，整句中文、英文也會自動分辨，而且不會把短句誤聽成日文。" if self.c.cfg["lang"] == "ko" else "選「日文」時，短句比「自動偵測」不容易聽錯。" if self.c.cfg["lang"] == "ja" else "聽韓國人講話請選「韓文」，看日文請選「日文」，短句會準很多。" if self.c.cfg["lang"] == "auto" else ""))
+            say(self.lang_hint, ("選「韓文」時，整句中文、英文也會自動分辨，而且不會把短句誤聽成日文。" if self.c.cfg["lang"] == "ko" else "選「日文」時，短句比「自動偵測」不容易聽錯。" if self.c.cfg["lang"] == "ja" else "聽韓國人講話請選「韓文」，看日文請選「日文」，短句會準很多。" if self.c.cfg["lang"] == "auto" else ""))
 
     def restyle(self):
         self.c.sub.restyle()
@@ -816,7 +956,7 @@ class Panel(QWidget):
         s = self.c.sub
         s.restyle()
         s.show()
-        s.sentence("This is how your subtitles will look.", "這是字幕的樣子，一次只會顯示一句")
+        s.sentence(*(("這是字幕的樣子", "자막은 이렇게 보여요") if self.c.cfg["target"] == "ko" else ("This is how your subtitles will look.", "這是字幕的樣子，一次只會顯示一句")))
         if not self.c.running:
             QTimer.singleShot(6000, lambda: (not self.c.running) and s.hide())
 
@@ -835,27 +975,27 @@ class Panel(QWidget):
             out.append(f"已辨識 {a.count} 句")
             if self.c.cfg["lang"] == "ko" and self.c.cfg["ko_hq"]:
                 out.append("韓文高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
-        if c.running and c.cfg["lang"] not in ("zh", "yue", "nan"):
+        if c.running and translating(c.cfg):
             out.append("高品質翻譯：" + (f"使用中（約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if models.ready("hymt") and not c.llm.failed else "還沒下載，先用一般翻譯" if not models.ready("hymt") else "無法使用"))
         if c.running and c.gem.enabled():
             out.append("Gemini：" + c.gem.status())
         if c.last_notice:
             out.append("訊息：" + c.last_notice)
-        self.diag.setText("｜".join(out))
+        self.diag.setText("｜".join(map(L, out)))
 
     def refresh_model(self):
         self.show_diag()
         d = self.c.downloader
-        self.mlabel.setText(d.text())
+        say(self.mlabel, d.text())
         if self.c.screen:
-            self.scr_status.setText("狀態：" + self.c.screen.status)
+            say(self.scr_status, "狀態：" + self.c.screen.status)
         cfg = self.c.cfg
         base = models.all_ready(cfg["lang"], cfg["source"])
         full = models.all_ready(cfg["lang"], cfg["source"], models.extras(cfg))
         self.mlabel.setVisible(not full and (d.running or bool(d.error)))
         if base and not full and not d.running:  # 主要的模型有了，只差加強用的：不擋使用
             name, size = models.missing(cfg["lang"], cfg["source"], models.extras(cfg))
-            self.dl_btn.setText(f"補下載{name}（{size}，翻譯會更準）")
+            say(self.dl_btn, f"補下載{name}（{size}，翻譯會更準）")
         self.dl_btn.setVisible(base and not full and not d.running)
         self.bar.setVisible(d.running)
         if d.total:
@@ -873,25 +1013,25 @@ class Panel(QWidget):
         c = self.c
         if c.running:
             where = "，只聽專用視窗" if c.win_mode else ""
-            self.status.setText(f"● 字幕執行中（{LANG_LABEL[c.cfg['lang']]} → 繁中{where}）")
-            self.btn.setText("暫停字幕（Ctrl+Alt+Z）")
+            say(self.status, f"● 字幕執行中（{LANG_LABEL[c.cfg['lang']]} → {'韓文' if c.cfg['target'] == 'ko' else '繁中'}{where}）")
+            say(self.btn, "暫停字幕（Ctrl+Alt+Z）")
         elif c.alive:
-            self.status.setText("● 字幕暫停中")
-            self.btn.setText("繼續字幕（Ctrl+Alt+Z）")
+            say(self.status, "● 字幕暫停中")
+            say(self.btn, "繼續字幕（Ctrl+Alt+Z）")
         else:
             cfg, d = c.cfg, c.downloader
             if models.all_ready(cfg["lang"], cfg["source"]):
-                self.status.setText("字幕未開啟")
-                self.btn.setText("開始上字幕（Ctrl+Alt+Z）")
+                say(self.status, "字幕未開啟")
+                say(self.btn, "開始上字幕（Ctrl+Alt+Z）")
             elif d.running:
-                self.status.setText("正在下載模型，好了會自動開始字幕")
-                self.btn.setText("下載中…")
+                say(self.status, "正在下載模型，好了會自動開始字幕")
+                say(self.btn, "下載中…")
             else:
-                self.status.setText("第一次使用：按一下就會下載好所有需要的模型，然後自動開始")
-                self.btn.setText(f"下載並開始字幕（{models.missing(cfg['lang'], cfg['source'], models.extras(cfg))[1]}）")
+                say(self.status, "第一次使用：按一下就會下載好所有需要的模型，然後自動開始")
+                say(self.btn, f"下載並開始字幕（{models.missing(cfg['lang'], cfg['source'], models.extras(cfg))[1]}）")
         self.btn.setEnabled(c.alive or not c.downloader.running or models.all_ready(c.cfg["lang"], c.cfg["source"]))
         self.stop_btn.setVisible(c.alive)
-        self.act_toggle.setText(self.btn.text())
+        say(self.act_toggle, self.btn.property("zh"))
         self.act_toggle.setEnabled(self.btn.isEnabled())
         self.tray.setIcon(make_icon(c.running))
         self.reload_list()
@@ -922,8 +1062,8 @@ class Panel(QWidget):
             return
         same = self._shown and self._shown[0] == key[0]
         self._shown = key
-        it.setText(transcript.label(f))
-        for p, pick in zip(self.pages, (lambda o, z: z or "（沒有翻出來）", lambda o, z: o or z)):
+        it.setText(L(transcript.label(f)))
+        for p, pick in zip(self.pages, (lambda o, z: z or L("（沒有翻出來）"), lambda o, z: o or z)):
             bar = p.verticalScrollBar()
             old, bottom = bar.value(), bar.value() >= bar.maximum() - 4
             p.setPlainText("\n".join(f"[{transcript.clock(f, st)}] {pick(o, z)}" for st, _, o, z in rows))
@@ -932,7 +1072,7 @@ class Panel(QWidget):
     def reload_list(self):
         self.tlist.clear()
         for f in transcript.sessions()[:200]:
-            it = QListWidgetItem(transcript.label(f))
+            it = QListWidgetItem(L(transcript.label(f)))
             it.setData(Qt.UserRole, str(f))
             self.tlist.addItem(it)
         if self.tlist.count():
@@ -942,10 +1082,10 @@ class Panel(QWidget):
         from pathlib import Path
         files = transcript.sessions() if everything else [Path(i.data(Qt.UserRole)) for i in self.tlist.selectedItems()]
         if not files:
-            QMessageBox.information(self, APP_NAME, "還沒有字幕紀錄" if everything else "請先在清單選要刪除的紀錄")
+            QMessageBox.information(self, L(APP_NAME), L("還沒有字幕紀錄" if everything else "請先在清單選要刪除的紀錄"))
             return
         what = f"「{transcript.label(files[0])}」" if len(files) == 1 else f"這 {len(files)} 場紀錄"
-        if QMessageBox.question(self, APP_NAME, f"要刪除{what}嗎？\n\n會移到資源回收筒，已匯出的 TXT／SRT 不受影響。") != QMessageBox.Yes:
+        if QMessageBox.question(self, L(APP_NAME), L(f"要刪除{what}嗎？\n\n會移到資源回收筒，已匯出的 TXT／SRT 不受影響。")) != QMessageBox.Yes:
             return
         with self.c.log.lock:  # 正在記錄的那一場也能刪，之後的字幕會繼續記
             bad = transcript.trash(files)
@@ -953,16 +1093,16 @@ class Panel(QWidget):
         self.reload_list()
         self.show_lines(True)
         if bad:
-            QMessageBox.warning(self, APP_NAME, f"有 {len(bad)} 場沒辦法移到資源回收筒，所以沒有刪除。")
+            QMessageBox.warning(self, L(APP_NAME), L(f"有 {len(bad)} 場沒辦法移到資源回收筒，所以沒有刪除。"))
 
     def export(self, kind):
         it = self.tlist.currentItem()
         if not it:
-            QMessageBox.information(self, APP_NAME, "還沒有字幕紀錄")
+            QMessageBox.information(self, L(APP_NAME), L("還沒有字幕紀錄"))
             return
         from pathlib import Path
         dest = transcript.export(Path(it.data(Qt.UserRole)), kind)
-        QMessageBox.information(self, APP_NAME, f"已存到：\n{dest}")
+        QMessageBox.information(self, L(APP_NAME), L(f"已存到：\n{dest}"))
 
     def show_normal(self):
         self.showNormal()
@@ -972,7 +1112,7 @@ class Panel(QWidget):
     def closeEvent(self, e):
         e.ignore()
         self.hide()
-        self.tray.showMessage(APP_NAME, "已縮到右下角，按 Ctrl+Alt+Z 開關字幕", make_icon(True), 3000)
+        self.tray.showMessage(L(APP_NAME), L("已縮到右下角，按 Ctrl+Alt+Z 開關字幕"), make_icon(True), 3000)
 
     def quit(self):
         self.c.stop()

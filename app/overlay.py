@@ -6,6 +6,8 @@ from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from .i18n import L
+
 FONTS = [("黑體（標準清爽）", "Microsoft JhengHei UI", QFont.DemiBold),
          ("明體（電影質感）", "PMingLiU", QFont.Bold),
          ("粗黑體（醒目好讀）", "Microsoft JhengHei UI", QFont.Black)]
@@ -54,8 +56,11 @@ class SubtitleWindow(QWidget):
             self.move(scr.x() + (scr.width() - w) // 2, scr.y() + scr.height() - h - int(scr.height() * 0.06))
 
     def restyle(self):
-        _, fam, wt = FONTS[self.cfg["font"] % 3]
+        i = self.cfg["font"] % 3
+        _, fam, wt = FONTS[i]
         self.zh_font = QFont(fam)
+        if self.cfg.get("target") == "ko":
+            self.zh_font.setFamilies(["Batang" if i == 1 else "Malgun Gothic", fam])
         self.zh_font.setPixelSize(int(self.cfg["size"]))
         self.zh_font.setWeight(wt)
         self.zh_font.setLetterSpacing(QFont.PercentageSpacing, 104)
@@ -126,7 +131,7 @@ class SubtitleWindow(QWidget):
     def notice(self, msg):
         self.queue.clear(); self.next_timer.stop(); self.showing = False
         self.sticky = False
-        self._set(self.tail(msg, self.zh_font)[:80], "")
+        self._set(self.tail(L(msg), self.zh_font)[:80], "")
         self.hide_timer.start(5000)
 
     def _hold(self):
