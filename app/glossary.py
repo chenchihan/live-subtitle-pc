@@ -267,6 +267,8 @@ def parse(raw: str):
         if not sep and a.strip():  # 只寫名字、沒有等號：照原文顯示
             out[a.strip()] = a.strip()
         elif sep and a.strip() and b.strip():
+            if _HANGUL.search(b) and not _HANGUL.search(a):
+                continue  # 「中文=韓文」：切換成翻韓文時才用（見 zhko.py）
             out[a.strip()] = b.strip()
     return sorted(out.items(), key=lambda t: -len(t[0]))
 
