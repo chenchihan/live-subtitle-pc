@@ -114,3 +114,14 @@ jobs:
           mkdir -p /tmp/l && cd /tmp/l
           gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
           cd $GITHUB_WORKSPACE && python tests/zhko.py
+  accentzh:
+    if: inputs.what == 'accentzh'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          pip install -q "numpy<2.3" sherpa-onnx soundfile soxr pyarrow pypinyin
+          python tests/accentzh.py
