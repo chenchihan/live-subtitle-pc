@@ -45,7 +45,7 @@ def convert(s: str) -> str:
         return s
     warm_up()
     st, tw, cu = _dicts
-    return _apply(cu, _apply(tw, _apply(st, s)))
+    return re.sub("(?<=[我你他她誰們])乾的", "幹的", _apply(cu, _apply(tw, _apply(st, s))))  # 他干的
 
 
 _YUE = [("佢哋", "他們"), ("我哋", "我們"), ("你哋", "你們"), ("唔係", "不是"), ("係唔係", "是不是"), ("點解", "為什麼"), ("乜嘢", "什麼"),
