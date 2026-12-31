@@ -153,3 +153,19 @@ jobs:
           mkdir -p /tmp/l && cd /tmp/l
           gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
           cd $GITHUB_WORKSPACE && python tests/context.py ${{ matrix.m }}
+  talk:
+    if: inputs.what == 'talk'
+    strategy: { fail-fast: false, matrix: { m: [gemma, gemma2, hymt] } }
+    name: talk-${{ matrix.m }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - env: { LOCALAPPDATA: /home/runner, GH_TOKEN: "${{ github.token }}" }
+        run: |
+          pip install -q "numpy<2.3" kiwipiepy==0.26.0
+          mkdir -p /tmp/l && cd /tmp/l
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
+          cd $GITHUB_WORKSPACE && python tests/talk_bench.py ${{ matrix.m }}

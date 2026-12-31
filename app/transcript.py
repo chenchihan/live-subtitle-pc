@@ -13,6 +13,7 @@ class Transcript:
         self.file = None
         self.start = 0.0
         self.last_end = 0
+        self._last = None  # 最後一筆在檔案裡的位置、開始時間
         self.lock = threading.Lock()
 
     def begin(self, enabled=True):
@@ -23,23 +24,29 @@ class Transcript:
             self.file = TRANSCRIPT_DIR / (datetime.now().strftime("%Y%m%d_%H%M%S") + ".tsv")
             self.start = time.time()
             self.last_end = 0
+            self._last = None
 
     def end(self):
         with self.lock:
             self.file = None
 
-    def add(self, orig, zh, dur=0.0):
+    def add(self, orig, zh, dur=0.0, redo=False):
+        """redo：和上一段接成一句重翻，取代上一筆"""
         with self.lock:
             if not self.file or not (orig or zh):
                 return
             now = int((time.time() - self.start) * 1000)
             d = int(dur * 1000) if dur > 0 else min(6000, 800 + max(len(zh), len(orig) // 3) * 180)
-            st = max(self.last_end, now - d - 300)
+            redo = redo and self._last
+            st = self._last[1] if redo else max(self.last_end, now - d - 300)
             en = max(st + 800, now + 1200)
             self.last_end = en
             clean = lambda s: s.replace("\t", " ").replace("\n", " ").strip()
-            with open(self.file, "a", encoding="utf-8") as f:
-                f.write(f"{st}\t{en}\t{clean(orig)}\t{clean(zh)}\n")
+            with open(self.file, "ab") as f:
+                if redo:
+                    f.truncate(self._last[0])
+                self._last = (f.seek(0, 2), st)
+                f.write((f"{st}\t{en}\t{clean(orig)}\t{clean(zh)}\n").encode())
 
 
 def sessions():

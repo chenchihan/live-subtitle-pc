@@ -74,8 +74,18 @@ class Leveler:
         return np.clip(x * np.linspace(g0, g, len(x)), -1.0, 1.0).astype(np.float32)  # 平滑過渡，不產生雜音
 
 
+class Seg(np.ndarray):
+    """切好的一段聲音；at＝在整段錄音裡的（開始, 結束）秒數，用來判斷和上一段隔多久"""
+    at = None
+
+    def __new__(cls, x, at=None):
+        o = np.asarray(x).view(cls)
+        o.at = at
+        return o
+
+
 class Part(np.ndarray):
-    """已經依說話者拆過的句子，不用再拆"""
+    """已經依說話者拆過的句子，不用再拆（換人講了，所以沒有 at：不會和上一段接成一句）"""
 
     def __new__(cls, x):
         return np.asarray(x, dtype=np.float32).view(cls)
@@ -293,7 +303,7 @@ class Recognizer:
             finished = False
             while not vad.empty():
                 seg = np.array(vad.front.samples, dtype=np.float32)
-                a = vad.front.start
+                a, n_seg = vad.front.start, len(seg)
                 vad.pop()
                 # 前 0.3 秒、後 0.2 秒的真實聲音一起給辨識：開頭的子音和很短的喊話才不會被切掉
                 b, e = max(last_end, a - 4800, base), a + len(seg)
@@ -301,7 +311,7 @@ class Recognizer:
                 if not taigi and a >= base:
                     seg = hist[b - base:e - base + 3200].copy()
                 with self._cv:
-                    self._segs.append(seg)
+                    self._segs.append(Seg(seg, (a / 16000, (a + n_seg) / 16000)))
                     self._cv.notify()
                 finished = True
             if finished:
@@ -357,10 +367,12 @@ class Recognizer:
             if skipped:
                 self.on_notice(f"電腦忙不過來，略過 {skipped} 句")
             self._busy = True
+            at = getattr(seg, "at", None)
             if split and wait < 6 and not isinstance(seg, Part):
                 try:
                     parts = split(seg)
                     if len(parts) > 1:
+                        at = at and (at[0], at[0])  # 後面換人講了：下一段不要接到這段
                         seg = parts[0]
                         with self._cv:
                             self._segs.extendleft(reversed([Part(p) for p in parts[1:]]))
@@ -397,7 +409,7 @@ class Recognizer:
                     t, l = decode(np.concatenate([half, seg, half]))  # 很短的喊話常被聽成日文或空白：補靜音再聽一次
                 if useful(t) and (rough or not self._korean(seg)):
                     self.count += 1
-                    self.on_final(t, l, len(seg) / 16000)
+                    self.on_final(t, l, len(seg) / 16000, at)
             except Exception as e:
                 self.on_notice(f"辨識錯誤：{e}")
             finally:

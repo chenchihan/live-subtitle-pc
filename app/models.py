@@ -1,6 +1,7 @@
 """模型下載（續傳＋鏡像站）：SenseVoice 辨識（約 230MB）、NLLB 翻譯（約 630MB）、選用 Whisper 多語言辨識（約 375MB）、
 選用台語辨識 Breeze-ASR-26（約 1.6GB，放在本專案 GitHub Releases）。"""
 import hashlib
+import os
 import re
 import shutil
 import threading
@@ -31,12 +32,17 @@ GROUPS = {
     # 中文口音高精準辨識 FireRedASR2（Apache 2.0），由 .github/workflows/accent-model.yml 發佈
     "accent": ("https://github.com/chenchihan/live-subtitle-pc/releases/download/accent-model-v1",
                ["tokens.txt", "encoder.int8.onnx", "decoder.int8.onnx"]),
-    # 高品質翻譯（Apache 2.0），用 llama.cpp 執行
+    # 口語翻譯 Gemma 4（Apache 2.0）：看得懂前後文，用 llama.cpp 執行
+    "gemma": ("ggml-org/gemma-4-E4B-it-GGUF", ["gemma-4-E4B-it-Q4_0.gguf"]),
+    "gemma2": ("ggml-org/gemma-4-E2B-it-GGUF", ["gemma-4-E2B-it-Q4_0.gguf"]),
+    # 輕量翻譯（Apache 2.0）：遊戲模式、記憶體少的電腦用
     "hymt": ("tencent/Hy-MT2-1.8B-GGUF", ["Hy-MT2-1.8B-Q4_K_M.gguf"]),
 }
 BASE = ["asr", "mt"]
-SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940, "hymt": 1080, "accent": 1180}
-NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準", "hymt": "高品質翻譯", "accent": "中文口音"}
+SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940, "hymt": 1080, "accent": 1180, "gemma": 4380, "gemma2": 2710}
+NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準", "hymt": "輕量翻譯", "accent": "中文口音", "gemma": "口語翻譯", "gemma2": "口語翻譯"}
+LLM = ["gemma", "gemma2", "hymt"]  # 準確度由高到低
+
 
 
 def use_qwen(lang: str, ko_hq: bool = False) -> bool:
@@ -48,10 +54,42 @@ def use_accent(cfg) -> bool:
     return cfg["target"] == "ko" and cfg["zh_hq"]
 
 
+def memory_gb() -> float:
+    try:
+        import ctypes
+
+        class Mem(ctypes.Structure):
+            _fields_ = [("n", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(f"x{i}", ctypes.c_ulonglong) for i in range(7)]
+        m = Mem()
+        m.n = ctypes.sizeof(m)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        return m.x0 / 2 ** 30
+    except Exception:
+        return 16.0
+
+
+def pick_llm(cfg) -> str:
+    """這台電腦該用哪個翻譯模型：記憶體不夠還硬用大的，遊戲會卡"""
+    if cfg["mt"] in LLM:
+        return cfg["mt"]
+    gb, cores = memory_gb(), os.cpu_count() or 4
+    return "gemma" if gb >= 23 and cores >= 8 else "gemma2" if gb >= 15 else "hymt"
+
+
+def best_llm(cfg, saving=False, slow=()):
+    """已經下載好的裡面用哪個；想用的還沒下載完，先用手邊有的。slow：這台電腦跑不動的"""
+    want = pick_llm(cfg)
+    order = LLM[LLM.index(want):] + LLM[:LLM.index(want)][::-1]
+    if saving:
+        order = ["hymt", "gemma2", "gemma"]
+    order = [g for g in order if g not in slow] + [g for g in order if g in slow]
+    return next((g for g in order if ready(g)), None)
+
+
 def extras(cfg, source: str = ""):
     """選用的模型：沒下載也能用，只是翻譯或辨識比較差"""
     from .config import translating
-    out = ["hymt"] if cfg["hymt"] and translating(cfg) else []
+    out = [pick_llm(cfg)] if cfg["hymt"] and translating(cfg) else []
     if use_qwen(cfg["lang"], cfg["ko_hq"]) and (source or cfg["source"]) != "screen":
         out.append("qwen")
     if use_accent(cfg) and (source or cfg["source"]) != "screen":

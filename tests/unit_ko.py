@@ -37,7 +37,7 @@ def texts():
     return out + [p.windowTitle()] + [p.tabs.tabText(i) for i in range(2)]
 zh0 = texts()
 c.cfg.set("lang", "ja"); p.set_target("ko")
-assert (c.cfg["lang"], c.cfg["target"]) == ("zh", "ko") and "hymt" in models.extras(c.cfg) and p.lang_box.isHidden() and m.translating(c.cfg)
+assert (c.cfg["lang"], c.cfg["target"]) == ("zh", "ko") and models.pick_llm(c.cfg) in models.extras(c.cfg) and p.lang_box.isHidden() and m.translating(c.cfg)
 p.set_ui("ko")
 bad = []
 def look(n): bad.extend((n, t) for t in texts() if HAN.search(t))

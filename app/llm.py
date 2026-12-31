@@ -1,4 +1,4 @@
-"""電腦上的高品質翻譯：騰訊 Hy-MT2 1.8B（Apache 2.0），用附的 llama.cpp 伺服器在本機執行。
+"""電腦上的高品質翻譯：Gemma 4（口語、看得懂前後文）或 Hy-MT2 1.8B（輕量），用附的 llama.cpp 伺服器在本機執行。
 
 只開在 127.0.0.1、每次換新的連接埠與金鑰。沒下載模型、載入失敗或逾時就回 None，由呼叫端改用 NLLB。"""
 import json
@@ -13,11 +13,10 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import glossary, models, s2t, zhko
+from . import glossary, models, s2t, talk, zhko
 from .config import saving
 from .paths import asset
 
-MODEL = "Hy-MT2-1.8B-Q4_K_M.gguf"
 _FOREIGN = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3\u3041-\u30fa\u30fc-\u30ff]+")
 
 
@@ -82,15 +81,23 @@ class LlmTranslator:
         self.ok = False
         self.failed = False
         self.speed = 0.0
+        self.kind = ""       # 正在用的模型
+        self.slow = set()    # 這台電腦跑不動的模型
+        self._late = 0
         self._gen = 0        # 每次停止 +1：舊的啟動流程看到不同就自行收掉
         self._booting = -1   # 正在啟動的是第幾次
         self._lock = threading.Lock()
 
     def wanted(self) -> bool:
-        return bool(self.cfg.get("hymt", True)) and models.ready("hymt")
+        return bool(self.cfg.get("hymt", True)) and bool(self._best())
+
+    def _best(self):
+        return models.best_llm(self.cfg, saving(self.cfg), self.slow)
 
     def ensure(self):
         """需要時在背景啟動；載好之前先用 NLLB"""
+        if self.ok and self.proc and self._best() not in (None, self.kind):
+            self.stop()  # 更好的模型下載好了：換過去
         with self._lock:
             if self._booting == self._gen or self.failed or not self.wanted() or (self.proc and self.proc.poll() is None):
                 return
@@ -113,6 +120,8 @@ class LlmTranslator:
 
     def _serve(self, gen) -> float:
         """啟動伺服器並試翻一句，回傳花的秒數"""
+        kind = self._best()
+        gemma = kind != "hymt"
         exe = Path(os.environ.get("LLAMA_SERVER") or asset("llama/llama-server.exe"))
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -121,7 +130,7 @@ class LlmTranslator:
         cores = os.cpu_count() or 4
         threads = 2 if saving(self.cfg) else min(4, max(2, cores // 2))  # 實測 2 條和 4 條只差 0.03 秒
         proc = subprocess.Popen(
-            [str(exe), "-m", str(models.group_dir("hymt") / MODEL), "-t", str(threads), "-c", "2048", "-np", "1",
+            [str(exe), "-m", str(models.group_dir(kind) / models.GROUPS[kind][1][0]), "-t", str(threads), "-c", "4096" if gemma else "2048", "-np", "1",
              "--jinja", "--host", "127.0.0.1", "--port", str(port)],
             env={**os.environ, "LLAMA_API_KEY": key}, cwd=str(exe.parent), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -135,7 +144,7 @@ class LlmTranslator:
             if gen != self._gen:
                 proc.kill()
                 return 0.0
-            self.proc, self.port, self.key = proc, port, key
+            self.proc, self.port, self.key, self.kind = proc, port, key, kind
         t0 = time.time()
         while time.time() - t0 < 120 and gen == self._gen:
             if proc.poll() is not None:
@@ -148,10 +157,13 @@ class LlmTranslator:
         else:
             raise RuntimeError("翻譯引擎載入逾時")
         test = "오늘 저녁 여덟 시에 다 같이 모여요."
-        self._ask(prompt(test, "ko", ()), 90)  # 暖機
+        ko = self.cfg["target"] == "ko" and gemma
+        if ko:
+            test = "今天晚上八點大家一起集合"
+        self._ask(self._content(test, ko), 120)  # 暖機，順便讓伺服器記住範例
         t0 = time.time()
-        out = self._ask(prompt("내일은 몇 시에 시작해요? 저는 조금 늦을 것 같아요.", "ko", ()), 30)
-        if sum("\u4e00" <= c <= "\u9fff" for c in out) < 4:
+        out = self._ask(self._content("明天幾點開始？我可能會晚一點" if ko else "내일은 몇 시에 시작해요? 저는 조금 늦을 것 같아요.", ko), 30)
+        if len(re.findall("[\uac00-\ud7a3]" if ko else "[\u4e00-\u9fff]", out)) < 4:
             raise RuntimeError("試翻結果不正確")
         return time.time() - t0
 
@@ -176,9 +188,17 @@ class LlmTranslator:
             except Exception:
                 pass
 
-    def _ask(self, content: str, timeout: float, on_text=None) -> str:
+    def _content(self, text, ko=False, lang="ko", terms=(), past=()):
+        """terms：翻成韓文時是 zhko.terms 的樣式，否則是詞庫"""
+        topic = self.cfg.get("topic", "").strip()[:100]
+        if self.kind == "hymt":
+            return zhko.prompt(text, terms, topic) if ko else prompt(text, lang, terms, topic)
+        return talk.messages(text, past, zhko.hits(terms, text) if ko else glossary.hits(terms, text), topic, ko)
+
+    def _ask(self, content, timeout: float, on_text=None) -> str:
         """on_text：邊翻邊回報目前的文字"""
-        body = json.dumps({"messages": [{"role": "user", "content": content}], "temperature": 0, "repeat_penalty": 1.05,
+        body = json.dumps({"messages": content if isinstance(content, list) else [{"role": "user", "content": content}], "temperature": 0, "repeat_penalty": 1.05,
+                           **({"stop": ["\n"], "chat_template_kwargs": {"enable_thinking": False}} if self.kind != "hymt" else {}),
                            "max_tokens": 160, "stream": True, "cache_prompt": True}).encode()
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions", body,
                                      {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
@@ -198,17 +218,33 @@ class LlmTranslator:
                         on_text(out)
         return out
 
-    def translate_ko(self, text: str, pats, on_text=None):
+    def translate_ko(self, text: str, pats, on_text=None, past=()):
         """中文 → 韓文"""
-        return self._run(zhko.prompt(text, pats, self.cfg.get("topic", "").strip()[:100]), lambda t: zhko.clean(t, text), on_text)
+        return self._run(self._content(text, True, "zh", pats, past), lambda t: zhko.clean(self._tidy(t, text), text), on_text)
 
-    def translate(self, text: str, lang: str, terms=(), on_text=None):
+    def translate(self, text: str, lang: str, terms=(), on_text=None, past=()):
         """on_text：翻到一半就先顯示（已轉成台灣繁中、清掉外文）"""
         if not text.strip():
             return None
         keep = [b for _, b in terms]
-        return self._run(prompt(text, lang, terms, self.cfg.get("topic", "").strip()[:100]),
-                         lambda t: clean(s2t.convert(" ".join(t.split())), keep), on_text)
+        return self._run(self._content(text, False, lang, terms, past),
+                         lambda t: clean(s2t.convert(self._tidy(" ".join(t.split()), text)), keep), on_text)
+
+    def _tidy(self, out, src):
+        return out if self.kind == "hymt" else talk.tidy(out, src)
+
+    def _pace(self, sec):
+        """連續 5 句都超過 4 秒：這台電腦跑不動，換手邊較輕的模型"""
+        self._late = self._late + 1 if sec > 4 else 0
+        if self._late >= 5 and self.kind not in self.slow:
+            self._late = 0
+            self.slow.add(self.kind)
+            if self._best() != self.kind:
+                self.on_notice("翻譯模型太慢，已自動改用較輕的模型")
+                self.stop()
+                self.ensure()
+            else:
+                self.on_notice("翻譯模型太慢：到「更多設定」把翻譯模型改成輕量")
 
     def _run(self, content, fin, on_text):
         if not self.ok:
@@ -222,6 +258,12 @@ class LlmTranslator:
                 if zh:
                     on_text(zh)
         try:
-            return fin(self._ask(content, 8, part if on_text else None))
+            t0 = time.time()
+            out = fin(self._ask(content, 8, part if on_text else None))
+            self._pace(time.time() - t0)
+            return out
+        except TimeoutError:
+            self._pace(8.0)
+            return None
         except Exception:
             return None

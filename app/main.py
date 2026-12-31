@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QChe
                                QProgressBar, QPushButton, QScrollArea, QSlider, QStyle, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import glossary, hear, hotkey, kspace, models, names, numfix, phrases, s2t, transcript, webwin
+from . import flow, glossary, hear, hotkey, kspace, models, names, numfix, phrases, s2t, transcript, webwin
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper, saving, translating
 from . import i18n, zhko
@@ -86,6 +86,7 @@ class Controller:
         self._before = False       # 按之前字幕是不是本來就開著
         self.own_timer = QTimer(interval=300, timeout=self._update_own)
         self.own_timer.start()
+        self.flow = flow.Flow()
         threading.Thread(target=self._translate_worker, daemon=True).start()
         if self.cfg["hotkey"]:
             hotkey.start(lambda: self.b.toggle.emit())
@@ -269,11 +270,11 @@ class Controller:
         self.latest_live = (self.live_seq, text, tag)
         self.tq.put(("live",))
 
-    def _on_final(self, text, tag, dur):
+    def _on_final(self, text, tag, dur, at=None):
         self.live_seq += 1
         self.latest_live = None
         self.utt += 1
-        self.tq.put(("final", text, tag, dur))
+        self.tq.put(("final", text, tag, dur, at))
 
     def _load_trans(self):
         try:
@@ -295,11 +296,22 @@ class Controller:
         zh = phrases.splice(text, run, lang) if lang in ("ko", "ja") else run(text)
         return clean(zh, [b for _, b in terms]) or ""
 
-    def _to_ko(self, text, tr, live):
+    def _to_ko(self, text, tr, live, gap=None):
         """聽到中文（可以夾雜英文）→（中文原文, 韓文）；不是中文、英文就回 None"""
         text = zhko.read(text, self.cfg["glossary"])
         if not zhko.wanted(text):
             return None
+        self._joined = False
+        if live:
+            return self._ko_text(text, tr, True)
+        text, self._joined = self.flow.join(text, "zh", gap, (self._gen, "ko"))
+        got = self._ko_text(text, tr, False)
+        self.flow.done(text, "zh", got[1], self._joined)
+        return got
+
+    _joined = False
+
+    def _ko_text(self, text, tr, live):
         pats = zhko.terms(self.cfg["glossary"])
         ko = zhko.direct(text, pats)
         if ko:
@@ -319,7 +331,7 @@ class Controller:
         if not ko and self.llm.ok:
             if live and saving(self.cfg):
                 return None
-            ko = None if not live and waiting() > 2 else self.llm.translate_ko(body, pats, show)
+            ko = None if not live and waiting() > 2 else self.llm.translate_ko(body, pats, show, self.flow.context(self._joined))
             if live and not ko:
                 return None
         if not ko and tr:
@@ -330,6 +342,7 @@ class Controller:
         return text, head + ko + (f" ({', '.join(miss)})" if miss else "")
 
     _live_llm = _live_next = 0.0
+    _end = None  # 上一段話結束的時間
     _live_done = _live_len = utt = 0
 
     def _translate_worker(self):
@@ -376,7 +389,7 @@ class Controller:
                         def stop(_):  # 整句已經講完：馬上讓路，不要拖慢正式字幕
                             if any(j[0] == "final" for j in list(self.tq.queue)):
                                 raise InterruptedError
-                        zh = self.llm.translate(text, lang, terms, stop)
+                        zh = self.llm.translate(text, lang, terms, stop, self.flow.context())
                     else:
                         zh = self._nllb(tr, text, lang, terms)
                     if not zh:
@@ -387,14 +400,16 @@ class Controller:
                         self.b.live.emit("" if lang == "zh" else text, zh)
                         self._live_shown, self._live_len = True, len(zh)
                 else:
-                    _, text, tag, dur = job
+                    _, text, tag, dur, at = job
+                    gap = at[0] - self._end if at and self._end is not None else None
+                    self._end = at[1] if at and at[1] > at[0] else None
                     tr = self.trans
                     if self.cfg["target"] == "ko":
-                        got = self._to_ko(text, tr, False)
+                        got = self._to_ko(text, tr, False, gap)
                         if got:
                             if got[1]:
                                 self.b.final.emit(*got, self._live_shown)
-                            self.log.add(*got, dur)
+                            self.log.add(*got, dur, self._joined)
                         self._live_shown, self._live_len = False, 0
                         continue
                     terms = glossary.parse(self.cfg["glossary"])
@@ -402,6 +417,7 @@ class Controller:
                     text = numfix.fix(text, lang)
                     if lang == "ko" and self.source() == "audio":
                         text = kspace.fix(text, terms)
+                    text, joined = (text, False) if lang == "zh" else self.flow.join(text, lang, gap, (self._gen, "zh"))  # 上一段沒說完：接起來重翻
                     terms = names.with_names(text, lang, terms)
                     one = numfix.whole(text, lang) or names.single(text, lang, terms) if lang != "zh" else None
                     if one is None and lang in ("ko", "ja"):
@@ -417,7 +433,7 @@ class Controller:
                             self.b.live.emit(o, t)
                             self._live_shown = True
                         behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 2  # 塞車時先用快的
-                        zh = (None if behind else self.llm.translate(text, lang, terms, partial)) or self._nllb(tr, text, lang, terms)
+                        zh = (None if behind else self.llm.translate(text, lang, terms, partial, self.flow.context(joined))) or self._nllb(tr, text, lang, terms)
                     if lang == "zh":
                         zh = glossary.zh_names(hear.fix(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), hear.words(self.cfg["glossary"])), terms)
                     elif zh and self.source() == "audio":
@@ -425,11 +441,13 @@ class Controller:
                         if miss:
                             zh += "（" + "、".join(miss) + "）"
                     orig = "" if lang == "zh" else text
+                    if lang != "zh":
+                        self.flow.done(text, lang, zh, joined)
                     # 前半句已經即時顯示過，長句才只播最後一段；沒顯示過就整句播完
                     if zh:
                         self.b.final.emit(orig, zh, self._live_shown)
                     self._live_shown, self._live_len = False, 0
-                    self.log.add(orig, zh, dur)
+                    self.log.add(orig, zh, dur, joined)
             except Exception as e:
                 self.b.notice.emit(f"翻譯錯誤：{e}")
 
@@ -696,6 +714,16 @@ class Panel(QWidget):
         spk = QCheckBox("不同人接著講話時自動拆句", checked=cfg["split_spk"])
         spk.toggled.connect(lambda x: self.set_restart("split_spk", x))
         gl.addWidget(spk)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("翻譯模型"))
+        mt = QComboBox()
+        for t, k in (("自動（依電腦規格，推薦）", "auto"), ("最口語、最連貫（4.4GB，記憶體 24GB 以上）", "gemma"),
+                     ("口語（2.7GB，記憶體 16GB 以上）", "gemma2"), ("輕量（1.1GB，單句直翻）", "hymt")):
+            mt.addItem(t, k)
+        mt.setCurrentIndex(max(0, mt.findData(cfg["mt"])))
+        mt.currentIndexChanged.connect(lambda i: (c.llm.slow.clear(), self.set_restart("mt", mt.itemData(i)), self.refresh_model()))
+        row.addWidget(mt, 1)
+        gl.addLayout(row)
         hq = QCheckBox("韓文高精準辨識（很吃 CPU，通常不需要）", checked=cfg["ko_hq"])
         hq.toggled.connect(lambda x: (self.set_restart("ko_hq", x), self.lang_note(), self.refresh_model()))
         gl.addWidget(hq)
@@ -983,7 +1011,7 @@ class Panel(QWidget):
         if c.running and a and models.use_accent(c.cfg):
             out.append("中文口音高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
         if c.running and translating(c.cfg):
-            out.append("高品質翻譯：" + (f"使用中（約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if models.ready("hymt") and not c.llm.failed else "還沒下載，先用一般翻譯" if not models.ready("hymt") else "無法使用"))
+            out.append("高品質翻譯：" + (f"使用中（約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if c.llm.wanted() and not c.llm.failed else "還沒下載，先用一般翻譯" if not c.llm.wanted() else "無法使用"))
         if c.running and c.gem.enabled():
             out.append("Gemini：" + c.gem.status())
         if c.last_notice:

@@ -67,7 +67,8 @@ DEFAULTS = {
     "gemini_key": "",
     "gemini_model": "gemini-3.5-flash-lite",
     "ver": 0,
-    "hymt": True,            # 整句用 Hy-MT2 翻譯（內建；還沒下載時先用 NLLB）
+    "hymt": True,            # 整句用大型語言模型翻譯（內建；還沒下載時先用 NLLB）
+    "mt": "auto",            # 用哪個：auto 依電腦規格 / gemma / gemma2 / hymt
     "split_spk": True,       # 依說話的人拆句
     "ko_hq": False,          # 韓文整句用 Qwen3-ASR（較準、較吃 CPU）
     "zh_hq": True,           # 翻成韓文時，中文整句用 FireRedASR2（各地口音較準）
