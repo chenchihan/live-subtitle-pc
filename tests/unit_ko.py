@@ -23,10 +23,15 @@ from app import hear
 H = hear.words("민수=小明明\n阿豪\n陳曦=晨曦")
 assert "阿豪" in H and "小明明" in H and "陳曦" not in H
 for a, b in {"黃出來了": "王出來了", "我們工匯今天打公成": "我們公會今天打攻城", "陳西往7點走": "晨曦往7點走", "不落機快出了": "布洛基快出了", "王7點走": "往7點走", "誰搶味道": "誰搶尾刀",
+             "葛林代伊摩斯出來了": "葛林戴伊摩斯出來了", "去打貝努卡達": "去打貝努喀達",
              "這個味道很好": "這個味道很好", "他是工程師": "他是工程師", "這不是我的": "這不是我的", "黃先生出來了": "黃先生出來了", "如果只會打四星": "如果只會打四星"}.items():
     assert hear.fix(a, H) == b, (a, hear.fix(a, H))
 from app.asr import punct
 assert punct("补师呢快点补我", "不是呢？快点补我。") == "补师呢？快点补我。"
+G = glossary.parse(glossary.GAME_KO)
+for a, b in {"배누카달 몇 시야": "貝努喀達", "오더 워커 떴어": "飭令走獸", "캡틴 샤크투스 언제": "鯊魚牙船長"}.items():
+    assert b in [y for _, y in glossary.hits(G, a)], a
+assert hit("喀勒卡幾點出") == ["쿠르카"] and hit("走獸快出了") == ["오더워커"]
 # 介面
 from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QLabel, QLineEdit
 from app import main as m, models
