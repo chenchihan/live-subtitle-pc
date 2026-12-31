@@ -317,3 +317,19 @@ jobs:
           MTMD_BACKEND_DEVICE=Vulkan0 timeout 60 $S -m /tmp/g/cohere-transcribe-2.0-nano-Q8_0.gguf --mmproj /tmp/g/mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf --device Vulkan0 -ngl all -fit off -c 2048 -np 1 --jinja -lm none -v --port 8098 > /tmp/v.txt 2>&1 || true
           grep -iE "buffer size|backend|offload|MTMD|error" /tmp/v.txt | sort -u | head -30 | sed 's/^/ZK 顯示卡 /'
           strings $(dirname $S)/libmtmd* | grep -i "MTMD_\|BACKEND_DEVICE" | sort -u | head | sed 's/^/ZK 環境變數 /'
+  twasr:
+    if: inputs.what == 'twasr'
+    strategy: { fail-fast: false, matrix: { m: [sv, fire, nano, cohere, q06, q06tw, q17tw] } }
+    name: twasr-${{ matrix.m }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - env: { LOCALAPPDATA: /home/runner, GH_TOKEN: "${{ github.token }}" }
+        run: |
+          pip install -q "numpy<2.3" sherpa-onnx==2.0.3 soundfile pyarrow kiwipiepy==0.26.0
+          mkdir -p /tmp/l && cd /tmp/l
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
+          cd $GITHUB_WORKSPACE && python tests/twasr.py ${{ matrix.m }}
