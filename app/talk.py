@@ -60,6 +60,8 @@ _HINT = re.compile(r"\s*[（(][^（）()]*=[^（）()]*[）)]")
 def tidy(out: str, src: str) -> str:
     """只留一句翻譯：去掉抄回來的用語提示、粗體、「A / B」這種兩個版本的第二個、整句引號、句尾句號"""
     t = _HINT.sub("", out.replace("**", "")).strip()
+    if not re.search("[（(]", src):
+        t = re.sub(r"\s*[（(][^（）()]*[）)]", "", t) or t  # 模型自己加的註解
     if "/" not in src:
         t = re.split(r"\s*/\s*(?=[^\d\s])", t)[0]
     if len(t) > 2 and t[0] + t[-1] in ("「」", '""', "“”"):

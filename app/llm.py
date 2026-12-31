@@ -17,6 +17,8 @@ from . import glossary, models, s2t, talk, zhko
 from .config import saving
 from .paths import asset
 
+# 伺服器預設會把用過的提示存在記憶體，最多 8GB：關掉。模型只載一份，不要檔案對應＋整理過的各佔一份
+EXTRA = ["-cram", "0", "-lm", "none"]
 _FOREIGN = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3\u3041-\u30fa\u30fc-\u30ff]+")
 
 
@@ -131,7 +133,7 @@ class LlmTranslator:
         threads = 2 if saving(self.cfg) else min(4, max(2, cores // 2))  # 實測 2 條和 4 條只差 0.03 秒
         proc = subprocess.Popen(
             [str(exe), "-m", str(models.group_dir(kind) / models.GROUPS[kind][1][0]), "-t", str(threads), "-c", "4096" if gemma else "2048", "-np", "1",
-             "--jinja", "--host", "127.0.0.1", "--port", str(port)],
+             "--jinja", *EXTRA, "--host", "127.0.0.1", "--port", str(port)],
             env={**os.environ, "LLAMA_API_KEY": key}, cwd=str(exe.parent), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             # 低於遊戲的優先順序：遊戲要用 CPU 時讓遊戲先

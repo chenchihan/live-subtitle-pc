@@ -59,6 +59,8 @@ def go(target, sets):
                 o = (t.translate_ko(a, Z, on, past[-3:]) if target == "ko" else t.translate(a, lang, T if lang == "ko" else (), on, past[-3:])) or ""
                 tt.append(time.time() - t1); past.append((a, o)); s.append(chrf(o, b)); ex.append(f"\nZK    {a} ｜{b} ⇒ {o}")
         P(name, f"{np.mean(s):.3f} 平均 {np.mean(tt):.2f}s 最慢 {max(tt):.2f}s", *ex)
+    st = {l.split(":")[0]: int(l.split()[1]) >> 10 for l in open(f"/proc/{t.proc.pid}/status") if l.startswith(("VmRSS", "RssAnon", "RssFile"))}
+    P("用完記憶體", st)
     t.stop(); time.sleep(1)
 def film(pair, ext, n):
     try:
@@ -72,6 +74,6 @@ def film(pair, ext, n):
         return out
     except Exception as e: P("沒有字幕資料", repr(e)[:100]); return []
 MIX = [[x for p in zip(D[0], JA[0], [e for e in EN[0]] + EN[0][:1]) for x in p]]
-go("zh", [("韓中", "ko", D), ("日中", "ja", JA), ("英中", "en", EN), ("混語", "ko", MIX), ("韓電影", "ko", film("ko-zh_tw", (".ko", ".zh_tw"), 15)), ("日電影", "ja", film("ja-zh_tw", (".ja", ".zh_tw"), 15))])
-go("ko", [("中韓", "zh", [[(b, a) for a, b in d] for d in D])])
+for n, e in (("原本", []), ("省記憶體", ["-cram", "0", "-lm", "none"]), ("省記憶體＋swa", ["-cram", "0", "-lm", "none", "--swa-full"]), ("省記憶體＋mmap", ["-cram", "0"])):
+    llm.EXTRA = e; P("設定", n); go("zh", [("韓中", "ko", D[:8]), ("混語", "ko", MIX)])
 os._exit(0)
