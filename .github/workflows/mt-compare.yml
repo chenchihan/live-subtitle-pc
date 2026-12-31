@@ -169,3 +169,26 @@ jobs:
           mkdir -p /tmp/l && cd /tmp/l
           gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
           cd $GITHUB_WORKSPACE && python tests/talk_bench.py ${{ matrix.m }}
+  vk:
+    if: inputs.what == 'vk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1 >/dev/null
+          mkdir -p /tmp/l && cd /tmp/l && gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-vulkan-x64.tar.gz" && tar xzf *.tar.gz
+          S=$(find /tmp/l -name llama-server | head -1); export LD_LIBRARY_PATH=$(dirname $S)
+          $S --list-devices > /tmp/o.txt 2>&1; sed 's/^/ZK A /' /tmp/o.txt
+          GGML_VK_VISIBLE_DEVICES=0 $S --list-devices -v > /tmp/o.txt 2>&1; sed 's/^/ZK B /' /tmp/o.txt
+          export GGML_VK_VISIBLE_DEVICES=0
+          for m in gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_0.gguf gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_0.gguf; do
+            curl -fsSL -o /tmp/m.gguf https://huggingface.co/ggml-org/$m
+            for d in "--device Vulkan0 -ngl all" "--device none" "-ngl 0"; do
+              $S -m /tmp/m.gguf -t 4 -c 4096 -np 1 --jinja -cram 0 -lm none --swa-full -fit off -v $d --port 8099 > /tmp/log.txt 2>&1 & P=$!
+              for i in $(seq 120); do curl -fs localhost:8099/health >/dev/null && break; sleep 1; done
+              T0=$(date +%s); curl -s -m 200 localhost:8099/v1/chat/completions -d '{"messages":[{"role":"user","content":"韩语翻成中文，只回翻译：내일 몇 시에 시작해요?"}],"temperature":0,"max_tokens":30,"chat_template_kwargs":{"enable_thinking":false}}' | head -c 400 | sed "s|^|ZK $d 答 |"; echo; echo "ZK $d $(( $(date +%s) - T0 ))s"
+              grep -iE "buffer size|offloaded|uma|error" /tmp/log.txt | sort | uniq | head -20 | sed "s|^|ZK $(basename $m) $d: |"
+              kill $P; wait $P 2>/dev/null || true
+            done
+          done
