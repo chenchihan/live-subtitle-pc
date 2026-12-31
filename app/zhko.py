@@ -488,7 +488,12 @@ def clean(ko: str, src: str = ""):
     left = sum(len(x) for x in _JUNK.findall(ko))
     if left * 3 > len(ko):
         return None
-    ko = re.sub(r"\(\s*\)", "", _JUNK.sub("", ko))
+    held = [x for x in re.findall("['\"‘“「]([\u4e00-\u9fff]{2,5})['\"’”」]", ko) if x in s2t.convert(src) or x in src]  # 引號裡翻不出來的名字：照原文
+    for i, x in enumerate(held):
+        ko = ko.replace(x, chr(0xE100 + i))
+    ko = re.sub(r"''|\"\"|‘’|“”|「」|\(\s*\)", "", _JUNK.sub("", ko))
+    for i, x in enumerate(held):
+        ko = ko.replace(chr(0xE100 + i), x)
     ko = re.sub(r"\s+([,.!?])", r"\1", re.sub(r"\s{2,}", " ", ko)).strip(" ,")
     if ko.endswith(".") and not ko.endswith("..") and ko.count(".") == 1:
         ko = ko[:-1]  # 字幕句尾不用句號

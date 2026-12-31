@@ -51,3 +51,12 @@ left = len(t.sessions())
 for i in range(60): (D / f"20260101_0000{i:02d}.tsv").write_text("0\t1\ta\tb\n", encoding="utf-8")
 t.Transcript().begin(); assert len(t.sessions()) == left + 60, "不再自動刪舊紀錄"
 print("字幕紀錄 ok")
+# 翻不出來的名字：顯示原文，不要只剩空引號；大半沒翻到的還是不要
+from app import zhko
+from app.llm import clean as cl
+assert cl("'뽀로리' 剛剛死了", (), "뽀로리 방금 죽었어") == "'뽀로리' 剛剛死了" and cl("뽀로리來了", (), "뽀로리 왔어") == "뽀로리來了"
+assert cl("'뽀로리' 剛剛死了", (), "다른 말") == "剛剛死了" and cl("他說「」來了") == "他說來了" and cl("I'm 'OK' 啦") == "I'm 'OK' 啦"
+assert cl("뽀로리 방금 죽었어", (), "뽀로리 방금 죽었어") is None and cl("王 방금 죽었어 진짜", (), "보스 방금 죽었어 진짜") is None
+assert cl("ポロリ先衝了", (), "ポロリが先に行った") == "ポロリ先衝了"
+assert zhko.clean("'小布丁' 왔어요", "小布丁來了") == "'小布丁' 왔어요" and zhko.clean("'出來' 보스가 나왔어요", "王") == "보스가 나왔어요"
+print("名字照原文 ok")

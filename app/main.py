@@ -295,7 +295,7 @@ class Controller:
             return ""
         run = lambda t: tr.translate(t, lang, terms)
         zh = phrases.splice(text, run, lang) if lang in ("ko", "ja") else run(text)
-        return clean(zh, [b for _, b in terms]) or ""
+        return clean(zh, [b for _, b in terms], text) or ""
 
     def _to_ko(self, text, tr, live, gap=None):
         """聽到中文（可以夾雜英文）→（中文原文, 韓文）；不是中文、英文就回 None"""
@@ -426,7 +426,7 @@ class Controller:
                     # 整句講完：有開 Gemini 輔助翻譯就先用它（較通順），失敗再用電腦上的翻譯
                     from .llm import clean
                     zh = one or (self.gem.translate(text, lang, 1.5 if self.cfg["video"] else 2.5 if self.llm.ok else 6) if lang != "zh" else None)
-                    zh = clean(zh, [b for _, b in terms]) if zh else None
+                    zh = clean(zh, [b for _, b in terms], text) if zh else None
                     if zh is None and lang != "zh":
                         def partial(t, o=text):  # 邊翻邊顯示，不用等整句
                             if self._live_shown and len(t) < self._live_len:

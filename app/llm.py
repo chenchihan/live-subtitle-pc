@@ -20,17 +20,24 @@ EXTRA = ["-cram", "0", "-lm", "none", "--swa-full"]  # swa-full：範例和前�
 _FOREIGN = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3\u3041-\u30fa\u30fc-\u30ff]+")
 
 
-def clean(zh: str, keep=()):
+EMPTY = re.compile(r"''|\"\"|“\s*”|‘\s*’|「\s*」|『\s*』|《\s*》|\(\s*\)|（\s*）|'\s+'(?!\w)|\"\s+\"(?!\w)")
+
+
+def clean(zh: str, keep=(), src: str = ""):
     """中文字幕裡不該有的東西：未知字符號、沒翻到的韓文、日文。大半沒翻到就回 None。
-    keep：要照原文顯示的名字，不清掉"""
+    keep：要照原文顯示的名字。src：原文；翻不出來的名字、單字（原文裡有、最多兩個）直接顯示原文，不要挖成空白"""
     held = [k for k in keep if k in zh]
+    han = len(re.findall("[\u4e00-\u9fff]", zh))
+    left = [x for x in dict.fromkeys(_FOREIGN.findall(zh)) if not any(x in k for k in held)]
+    if src and len(left) <= 2 and all(x in src and 2 <= len(x) <= 7 for x in left) and sum(map(len, left)) <= han * 2:
+        held += left
     for i, k in enumerate(held):
         zh = zh.replace(k, chr(0xE100 + i))
     zh = zh.replace("⁇", "").replace("\ufffd", "")
     left = sum(len(x) for x in _FOREIGN.findall(zh))
     if left * 3 > len(zh):
         return None
-    zh = re.sub(r"\s{2,}", " ", _FOREIGN.sub("", zh)).strip()
+    zh = re.sub(r"\s{2,}", " ", EMPTY.sub("", _FOREIGN.sub("", zh))).strip()
     for i, k in enumerate(held):
         zh = zh.replace(chr(0xE100 + i), k)
     return zh if any(c.isalnum() for c in zh) else None
@@ -267,7 +274,7 @@ class LlmTranslator:
             return None
         keep = [b for _, b in terms]
         return self._run(self._content(text, False, lang, terms, past),
-                         lambda t: clean(s2t.convert(self._tidy(" ".join(t.split()), text)), keep), on_text)
+                         lambda t: clean(s2t.convert(self._tidy(" ".join(t.split()), text)), keep, text), on_text)
 
     def _tidy(self, out, src):
         return out if self.kind in models.HY else talk.tidy(out, src)
