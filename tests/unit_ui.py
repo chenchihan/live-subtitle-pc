@@ -70,5 +70,5 @@ assert H("それ朝飯前だよ", "ja") == ["小菜一碟"] and H("It's a piece 
 from app import llm as _l
 tr = _l.LlmTranslator(__import__("app.config", fromlist=["Config"]).Config(), print); tr.kind = "gemma2"
 assert "식은 죽 먹기지=小菜一碟" in tr._content("그건 식은 죽 먹기지")[-1]["content"]; tr.kind = "hymt3"
-assert "식은 죽 먹기지 翻译成 小菜一碟" in tr._content("그건 식은 죽 먹기지")[0]["content"] and "자업자득" in tr._content("自作自受啦", True)[0]["content"]
+assert "식은 죽 먹기지 翻译成 小菜一碟" in tr._content("그건 식은 죽 먹기지") and "자업자득" in tr._content("自作自受啦", True)
 print("成語 ok")
