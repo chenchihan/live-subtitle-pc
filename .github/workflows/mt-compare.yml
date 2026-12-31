@@ -192,3 +192,29 @@ jobs:
               kill $P; wait $P 2>/dev/null || true
             done
           done
+  newmt:
+    if: inputs.what == 'newmt'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: h3s, r: tencent/Hy-MT3-1.8B-GGUF, p: Q4_K_M }
+          - { n: h3s8, r: tencent/Hy-MT3-1.8B-GGUF, p: Q8_0 }
+          - { n: h3m, r: tencent/Hy-MT3-7B-GGUF, p: Q4_K_M }
+          - { n: h2s, r: tencent/Hy-MT2-1.8B-GGUF, p: Q4_K_M }
+          - { n: e2b, r: ggml-org/gemma-4-E2B-it-GGUF, p: Q4_0 }
+          - { n: e4b, r: ggml-org/gemma-4-E4B-it-GGUF, p: Q4_0 }
+          - { n: g12, r: ggml-org/gemma-4-12B-it-GGUF, p: "Q4_0|Q4_K_M" }
+    name: newmt-${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - env: { LOCALAPPDATA: /home/runner, GH_TOKEN: "${{ github.token }}" }
+        run: |
+          pip install -q "numpy<2.3" kiwipiepy==0.26.0
+          mkdir -p /tmp/l && cd /tmp/l
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
+          cd $GITHUB_WORKSPACE && python tests/newmt.py ${{ matrix.r }} "${{ matrix.p }}"
