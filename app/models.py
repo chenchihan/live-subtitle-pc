@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from . import gpu
 from .paths import MODEL_DIR
 
 # 只從官方 Hugging Face 下載（移除第三方鏡像站 hf-mirror.com，避免拿到被竄改的檔案）
@@ -42,6 +43,7 @@ BASE = ["asr", "mt"]
 SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940, "hymt": 1080, "accent": 1180, "gemma": 4380, "gemma2": 2710}
 NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準", "hymt": "輕量翻譯", "accent": "中文口音", "gemma": "口語翻譯", "gemma2": "口語翻譯"}
 LLM = ["gemma", "gemma2", "hymt"]  # 準確度由高到低
+LLM_NAME = {"gemma": "大模型", "gemma2": "小模型", "hymt": "輕量"}
 
 
 
@@ -68,22 +70,61 @@ def memory_gb() -> float:
         return 16.0
 
 
+FAST = 1.2  # 試翻一句超過這個秒數，就換比較快的
+
+
+def _tag(kind, g):
+    return f"{kind}/{g['name'] if g else 'cpu'}"
+
+
+def is_slow(cfg, kind, g) -> bool:
+    """一週內量過太慢。會過期：可能只是當時剛好在忙"""
+    sec, day = (cfg.get("mt_speed") or {}).get(_tag(kind, g), (0, 0))
+    return sec > FAST and time.time() / 86400 - day < 7
+
+
+def note_speed(cfg, kind, g, sec):
+    cfg.set("mt_speed", {**(cfg.get("mt_speed") or {}), _tag(kind, g): [round(sec, 2), int(time.time() / 86400)]})
+
+
+def _on_gpu(g, total=False):
+    """顯示卡跑得動的，由好到輕。大模型有一半留在一般記憶體（約 2.5GB）"""
+    return [k for k in ("gemma", "gemma2") if gpu.fits(k, g, total) and (k != "gemma" or memory_gb() >= 11)]
+
+
 def pick_llm(cfg) -> str:
-    """這台電腦該用哪個翻譯模型：記憶體不夠還硬用大的，遊戲會卡"""
+    """這台電腦要下載哪個翻譯模型：有獨立顯示卡就用最好的；只有 CPU 就用跑得動的"""
     if cfg["mt"] in LLM:
         return cfg["mt"]
-    gb, cores = memory_gb(), os.cpu_count() or 4
-    return "gemma" if gb >= 23 and cores >= 8 else "gemma2" if gb >= 15 else "hymt"
+    g = gpu.seen() if cfg["use_gpu"] else None
+    for k in _on_gpu(g, total=True):
+        if not is_slow(cfg, k, g):
+            return k
+    gb = memory_gb()
+    if gb >= 23 and ready("gemma") and not is_slow(cfg, "gemma", None):
+        return "gemma"
+    return "gemma2" if gb >= 15 else "hymt"
 
 
-def best_llm(cfg, saving=False, slow=()):
-    """已經下載好的裡面用哪個；想用的還沒下載完，先用手邊有的。slow：這台電腦跑不動的"""
-    want = pick_llm(cfg)
-    order = LLM[LLM.index(want):] + LLM[:LLM.index(want)][::-1]
-    if saving:
-        order = ["hymt", "gemma2", "gemma"]
-    order = [g for g in order if g not in slow] + [g for g in order if g in slow]
-    return next((g for g in order if ready(g)), None)
+def llm_plans(cfg, saving=False, g=None):
+    """依序要試的（模型, 顯示卡或 None）：顯示卡優先、模型由好到輕；只列下載好的"""
+    if saving:  # 遊戲模式：顯示卡留給遊戲，用最輕的
+        return [(k, None) for k in ("hymt", "gemma2", "gemma") if ready(k)]
+    g = g if cfg["use_gpu"] else None
+    if cfg["mt"] in LLM:
+        want = LLM.index(cfg["mt"])
+        order = LLM[want:] + LLM[:want][::-1]
+        out = [(k, d) for k in order for d in ((g, None) if gpu.fits(k, g) else (None,))]
+    else:
+        out = [(k, g) for k in _on_gpu(g)]
+        gb = memory_gb()
+        cpu = ["gemma2", "gemma", "hymt"] if gb >= 15 else ["hymt", "gemma2", "gemma"]
+        if gb >= 23 and (os.cpu_count() or 4) >= 8:
+            cpu = ["gemma", "gemma2", "hymt"]
+        out += [("hymt", g)] if gpu.fits("hymt", g) and gb < 15 else []
+        out += [(k, None) for k in cpu]
+        out.sort(key=lambda p: is_slow(cfg, *p))  # 量過太慢的排到後面
+    return [p for p in out if ready(p[0])]
 
 
 def extras(cfg, source: str = ""):

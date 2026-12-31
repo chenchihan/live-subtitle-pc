@@ -11,11 +11,9 @@ import sys
 import threading
 import time
 import urllib.request
-from pathlib import Path
 
-from . import glossary, models, s2t, talk, zhko
+from . import glossary, gpu, models, s2t, talk, zhko
 from .config import saving
-from .paths import asset
 
 # 伺服器預設會把用過的提示存在記憶體，最多 8GB：關掉。模型只載一份，不要檔案對應＋整理過的各佔一份
 EXTRA = ["-cram", "0", "-lm", "none", "--swa-full"]  # swa-full：範例和前文算過就不用重算
@@ -84,22 +82,26 @@ class LlmTranslator:
         self.failed = False
         self.speed = 0.0
         self.kind = ""       # 正在用的模型
-        self.slow = set()    # 這台電腦跑不動的模型
+        self.gpu = None      # 正在用的顯示卡
+        self.slow = set()    # 這次開程式後跑不動的（模型/顯示卡）
         self._late = 0
         self._gen = 0        # 每次停止 +1：舊的啟動流程看到不同就自行收掉
         self._booting = -1   # 正在啟動的是第幾次
         self._lock = threading.Lock()
 
     def wanted(self) -> bool:
-        return bool(self.cfg.get("hymt", True)) and bool(self._best())
+        return bool(self.cfg.get("hymt", True)) and any(models.ready(k) for k in models.LLM)
 
-    def _best(self):
-        return models.best_llm(self.cfg, saving(self.cfg), self.slow)
+    def _plans(self, g):
+        ps = models.llm_plans(self.cfg, saving(self.cfg), g)
+        return sorted(ps, key=lambda p: models._tag(*p) in self.slow)
 
     def ensure(self):
         """需要時在背景啟動；載好之前先用 NLLB"""
-        if self.ok and self.proc and self._best() not in (None, self.kind):
-            self.stop()  # 更好的模型下載好了：換過去
+        if self.ok and self.proc:
+            ps = self._plans(gpu.seen())
+            if ps and ps[0][0] != self.kind and models._tag(*ps[0]) not in self.slow and not models.is_slow(self.cfg, *ps[0]):
+                self.stop()  # 更好的模型下載好了：換過去
         with self._lock:
             if self._booting == self._gen or self.failed or not self.wanted() or (self.proc and self.proc.poll() is None):
                 return
@@ -107,10 +109,43 @@ class LlmTranslator:
         threading.Thread(target=self._boot, args=(self._gen,), daemon=True, name="llm").start()
 
     def _boot(self, gen):
+        """依序試：顯示卡＋最好的模型 → 太慢或跑不起來才換下一個；全部都慢就用最快的那個"""
         try:
-            sec = self._serve(gen)
+            g = gpu.probe() if self.cfg["use_gpu"] and not saving(self.cfg) else None
+            auto = self.cfg["mt"] not in models.LLM and not saving(self.cfg)
+            plans, done, err = self._plans(g), [], None
+            while plans and gen == self._gen:
+                p = plans.pop(0)
+                try:
+                    sec = self._serve(gen, *p)
+                except Exception as e:
+                    if gen != self._gen:
+                        return  # 中途被停掉：新的啟動流程會自己來，不要動到它的伺服器
+                    err = e
+                    self._kill()
+                    self.slow.add(models._tag(*p))
+                    continue
+                if gen != self._gen:
+                    return
+                if auto:
+                    models.note_speed(self.cfg, *p, sec)
+                    done.append((sec, p))
+                    if sec > models.FAST and plans:
+                        self._kill()
+                        continue
+                    best = min(done, key=lambda t: t[0])
+                    if sec > models.FAST and best[1] != p:  # 都不夠快：回到量到最快的
+                        self._kill()
+                        sec = self._serve(gen, *best[1])
+                if gen == self._gen:
+                    self.speed, self.ok = sec, True
+                return
+            if done and gen == self._gen:  # 後面的跑不起來：用量過最快的
+                self.speed = self._serve(gen, *min(done, key=lambda t: t[0])[1])
+                self.ok = gen == self._gen
+                return
             if gen == self._gen:
-                self.speed, self.ok = sec, True
+                raise err or RuntimeError("沒有可用的翻譯模型")
         except Exception as e:
             if gen == self._gen:
                 self._kill()
@@ -120,20 +155,21 @@ class LlmTranslator:
             if self._booting == gen:
                 self._booting = -1
 
-    def _serve(self, gen) -> float:
+    def _serve(self, gen, kind, g=None) -> float:
         """啟動伺服器並試翻一句，回傳花的秒數"""
-        kind = self._best()
         gemma = kind != "hymt"
-        exe = Path(os.environ.get("LLAMA_SERVER") or asset("llama/llama-server.exe"))
+        exe = gpu.exe()
+        # 沒用顯示卡時一定要明講 none，不然引擎會自己拿內建顯示來跑
+        dev = ["--device", g["dev"], "-ngl", "all", "-fit", "off"] if g else ["--device", "none"]
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         key = secrets.token_hex(16)
         cores = os.cpu_count() or 4
-        threads = 2 if saving(self.cfg) else min(4, max(2, cores // 2))  # 實測 2 條和 4 條只差 0.03 秒
+        threads = 2 if saving(self.cfg) or g else min(4, max(2, cores // 2))  # 實測 2 條和 4 條只差 0.03 秒
         proc = subprocess.Popen(
             [str(exe), "-m", str(models.group_dir(kind) / models.GROUPS[kind][1][0]), "-t", str(threads), "-c", "4096" if gemma else "2048", "-np", "1",
-             "--jinja", *EXTRA, "--host", "127.0.0.1", "--port", str(port)],
+             "--jinja", *EXTRA, *dev, "--host", "127.0.0.1", "--port", str(port)],
             env={**os.environ, "LLAMA_API_KEY": key}, cwd=str(exe.parent), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             # 低於遊戲的優先順序：遊戲要用 CPU 時讓遊戲先
@@ -146,7 +182,7 @@ class LlmTranslator:
             if gen != self._gen:
                 proc.kill()
                 return 0.0
-            self.proc, self.port, self.key, self.kind = proc, port, key, kind
+            self.proc, self.port, self.key, self.kind, self.gpu = proc, port, key, kind, g
         t0 = time.time()
         while time.time() - t0 < 120 and gen == self._gen:
             if proc.poll() is not None:
@@ -165,7 +201,8 @@ class LlmTranslator:
         self._ask(self._content(test, ko), 120)  # 暖機，順便讓伺服器記住範例
         t0 = time.time()
         out = self._ask(self._content("明天幾點開始？我可能會晚一點" if ko else "내일은 몇 시에 시작해요? 저는 조금 늦을 것 같아요.", ko), 30)
-        if len(re.findall("[\uac00-\ud7a3]" if ko else "[\u4e00-\u9fff]", out)) < 4:
+        # 顯示卡驅動有問題時會翻出不相干的字：要真的翻對才用
+        if len(re.findall("[\uac00-\ud7a3]" if ko else "[\u4e00-\u9fff]", out)) < 4 or ("내일" if ko else "明天") not in out:
             raise RuntimeError("試翻結果不正確")
         return time.time() - t0
 
@@ -236,13 +273,15 @@ class LlmTranslator:
         return out if self.kind == "hymt" else talk.tidy(out, src)
 
     def _pace(self, sec):
-        """連續 5 句都超過 4 秒：這台電腦跑不動，換手邊較輕的模型"""
-        self._late = self._late + 1 if sec > 4 else 0
-        if self._late >= 5 and self.kind not in self.slow:
+        """連續 5 句都太慢（例如遊戲把顯示卡吃滿）：換下一個"""
+        self._late = self._late + 1 if sec > (4 if self.cfg["mt"] in models.LLM else 2.5) else 0
+        me = models._tag(self.kind, self.gpu)
+        if self._late >= 5 and me not in self.slow:
             self._late = 0
-            self.slow.add(self.kind)
-            if self._best() != self.kind:
-                self.on_notice("翻譯模型太慢，已自動改用較輕的模型")
+            self.slow.add(me)
+            ps = [p for p in self._plans(self.gpu) if models._tag(*p) not in self.slow]
+            if ps:
+                self.on_notice("翻譯變慢，已自動換成較快的方式")
                 self.stop()
                 self.ensure()
             else:

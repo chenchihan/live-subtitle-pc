@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QChe
                                QProgressBar, QPushButton, QScrollArea, QSlider, QStyle, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import flow, glossary, hear, hotkey, kspace, models, names, numfix, phrases, s2t, transcript, webwin
+from . import flow, glossary, gpu, hear, hotkey, kspace, models, names, numfix, phrases, s2t, transcript, webwin
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper, saving, translating
 from . import i18n, zhko
@@ -87,6 +87,7 @@ class Controller:
         self.own_timer = QTimer(interval=300, timeout=self._update_own)
         self.own_timer.start()
         self.flow = flow.Flow()
+        threading.Thread(target=lambda: (gpu.probe(), self.b.state.emit()), daemon=True).start()  # 看有沒有獨立顯示卡，決定要下載哪個翻譯模型
         threading.Thread(target=self._translate_worker, daemon=True).start()
         if self.cfg["hotkey"]:
             hotkey.start(lambda: self.b.toggle.emit())
@@ -717,13 +718,16 @@ class Panel(QWidget):
         row = QHBoxLayout()
         row.addWidget(QLabel("翻譯模型"))
         mt = QComboBox()
-        for t, k in (("自動（依電腦規格，推薦）", "auto"), ("最口語、最連貫（4.4GB，記憶體 24GB 以上）", "gemma"),
+        for t, k in (("自動（依電腦規格，推薦）", "auto"), ("最口語、最連貫（4.4GB，建議有獨立顯示卡）", "gemma"),
                      ("口語（2.7GB，記憶體 16GB 以上）", "gemma2"), ("輕量（1.1GB，單句直翻）", "hymt")):
             mt.addItem(t, k)
         mt.setCurrentIndex(max(0, mt.findData(cfg["mt"])))
-        mt.currentIndexChanged.connect(lambda i: (c.llm.slow.clear(), self.set_restart("mt", mt.itemData(i)), self.refresh_model()))
+        mt.currentIndexChanged.connect(lambda i: (c.llm.slow.clear(), cfg.set("mt_speed", {}), self.set_restart("mt", mt.itemData(i)), self.refresh_model()))
         row.addWidget(mt, 1)
         gl.addLayout(row)
+        vk = QCheckBox("用獨立顯示卡翻譯（比較快；遊戲變卡再關掉）", checked=cfg["use_gpu"])
+        vk.toggled.connect(lambda x: (c.llm.slow.clear(), cfg.set("mt_speed", {}), self.set_restart("use_gpu", x), self.refresh_model()))
+        gl.addWidget(vk)
         hq = QCheckBox("韓文高精準辨識（很吃 CPU，通常不需要）", checked=cfg["ko_hq"])
         hq.toggled.connect(lambda x: (self.set_restart("ko_hq", x), self.lang_note(), self.refresh_model()))
         gl.addWidget(hq)
@@ -1011,7 +1015,7 @@ class Panel(QWidget):
         if c.running and a and models.use_accent(c.cfg):
             out.append("中文口音高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
         if c.running and translating(c.cfg):
-            out.append("高品質翻譯：" + (f"使用中（約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if c.llm.wanted() and not c.llm.failed else "還沒下載，先用一般翻譯" if not c.llm.wanted() else "無法使用"))
+            out.append("高品質翻譯：" + (f"使用中（{'顯示卡' if c.llm.gpu else 'CPU'}，{models.LLM_NAME[c.llm.kind]}，約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if c.llm.wanted() and not c.llm.failed else "還沒下載，先用一般翻譯" if not c.llm.wanted() else "無法使用"))
         if c.running and c.gem.enabled():
             out.append("Gemini：" + c.gem.status())
         if c.last_notice:
