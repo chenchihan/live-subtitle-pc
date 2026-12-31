@@ -27,15 +27,32 @@ def pqset(name, repo, want, n):
             if 1.2 < len(x) / 16000 < 9 and r[k] and len(r[k]) > 2: out.append((x, r[k]))
             if len(out) >= n: return out
     return out
-for name, repo, want, n in (("台灣朗讀", "JacobLinCool/common_voice_25_zh-TW_taiwan_accent", ("sentence", "text", "transcription"), 150), ("台灣口語", "adi-gov-tw/Taiwan-Tongues-ASR-CE-dataset-zhtw-sample", ("text", "sentence", "transcription", "transcript"), 150)):
-    try: S[name] = (pqset(name, repo, want, n), "zh")
-    except Exception as e: P(name, "沒有", repr(e)[:200])
-if "台灣朗讀" in S: S["台灣加噪"] = ([(hard(x), r) for x, r in S["台灣朗讀"][0]], "zh")
+def pqf(url, key, n, step=1):
+    t = pq.read_table(dl(f"{H}datasets/{url}", "/tmp/p/" + url.split("/")[-1])); c = t.column_names; k = next(x for x in c if x.lower() in key); a = next(x for x in c if "audio" in x.lower() and "path" not in x.lower()); o = []
+    if W == "sv": P(url, t.num_rows, c)
+    for i in range(0, t.num_rows, step):
+        r = t.slice(i, 1).to_pylist()[0]; x = audio(r[a]["bytes"])
+        if 1.2 < len(x) / 16000 < 9 and len(r[k] or "") > 2: o.append((x, r[k]))
+        if len(o) >= n: break
+    return o
+S["台灣朗讀"] = (pqf("JacobLinCool/common_voice_19_0_zh-TW/resolve/main/data/test-00000-of-00001.parquet", ("sentence",), 130, 9), "zh")
+o, tx = [], {}
+with tarfile.open(dl(f"{H}datasets/adi-gov-tw/Taiwan-Tongues-ASR-CE-dataset-zhtw-sample/resolve/main/test/test-000000.tar", "/tmp/tt.tar")) as z:
+    for q in z:
+        if q.isfile(): k, e = q.name.rsplit(".", 1); tx.setdefault(k, {})[e] = z.extractfile(q).read()
+for k, v in tx.items():
+    if "mp3" in v and "txt" in v:
+        x = audio(v["mp3"])
+        if 1.2 < len(x) / 16000 < 9: o.append((x, v["txt"].decode().strip()))
+    if len(o) >= 130: break
+S["台灣口語"] = (o, "zh")
+S["大陸口音"] = (pqf("TwinkStart/KeSpeech/resolve/main/data/test-00003-of-00008.parquet", ("text", "answer", "sentence", "transcription", "gt"), 100, 5), "zh")
+S["台灣加噪"] = ([(hard(x), r) for x, r in S["台灣口語"][0]], "zh")
 t = pq.read_table(dl(f"{H}datasets/newmes/open-asr-leaderboard-korean/resolve/main/gigaspeechbench_ko/ko_test-00004-of-00005.parquet", "/tmp/ko.parquet")); o = []
 for i in range(0, t.num_rows, 7):
     r = t.slice(i, 1).to_pylist()[0]; x = audio(r["audio"]["bytes"])
     if 1 < len(x) / 16000 < 9: o.append((x, r["text"]))
-    if len(o) >= 120: break
+    if len(o) >= 40: break
 S["韓文"] = (o, "ko")
 R = {c[1]: c[2] for c in (x.split("\t") for x in urllib.request.urlopen(f"{H}datasets/google/fleurs/resolve/main/data/ja_jp/test.tsv").read().decode().splitlines())}; o = []
 p = subprocess.Popen(f"curl -fsSL {H}datasets/google/fleurs/resolve/main/data/ja_jp/audio/test.tar.gz", shell=True, stdout=subprocess.PIPE)
@@ -45,7 +62,7 @@ with tarfile.open(fileobj=p.stdout, mode="r|gz") as z:
         if q.isfile() and k in R:
             x = audio(z.extractfile(q).read())
             if len(x) < 9 * 16000: o.append((x, R[k]))
-            if len(o) >= 100: break
+            if len(o) >= 30: break
 p.kill(); S["日文"] = (o, "ja")
 def ed(a, b):
     r = list(range(len(b) + 1))
@@ -82,7 +99,7 @@ for name, (C, l) in S.items():
     e = n = 0; ex = []; t0 = time.time()
     for x, ref in C:
         h = asr(x, l); a, b = N(h), N(ref); d = min(ed(a, b), 2 * len(b)); e += d; n += len(b)
-        if d and len(ex) < 12: ex.append(f"\nZK    {ref} ⇒ {h.strip()}")
+        if d and len(ex) < 14 and l == "zh": ex.append(f"\nZK    {ref} ⇒ {h.strip()}")
     P(name, f"錯字率 {100 * e / max(n, 1):.1f}% 平均 {(time.time() - t0) / max(1, len(C)):.2f}s {len(C)}句", *ex)
 if W != "fire":
     for nm, y in (("靜音", np.zeros(24000)), ("白噪", rng.normal(0, .05, 24000)), ("爆音", rng.normal(0, .3, 24000) * np.exp(-np.arange(24000) / 2600))): P("雜音", nm, *[repr(asr(y.astype("float32"), l)) for l in ("zh", "ko", "ja")])
