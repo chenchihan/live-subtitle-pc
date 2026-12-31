@@ -354,7 +354,7 @@ class Controller:
         if not ko:
             return text, ""
         miss = [] if live else zhko.lost(body, ko)
-        return text, head + ko + (f" ({', '.join(miss)})" if miss else "")
+        return text, head + ko + (f", {', '.join(miss)}" if miss else "")
 
     _live_llm = _live_next = 0.0
     _end = None  # 上一段話結束的時間
@@ -455,9 +455,9 @@ class Controller:
                     if lang == "zh":
                         zh = glossary.zh_names(hear.fix(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), hear.words(self.cfg["glossary"])), terms)
                     elif zh and self.source() == "audio":
-                        miss = numfix.lost(text, zh)  # 數字被翻掉了：補在後面，不要漏掉方位
+                        miss = [n + ("點" if re.search(rf"(?<!\d){n}\s?(?:시|時|o'?\s?clock)", text) else "") for n in numfix.lost(text, zh) if int(n)]  # 數字被翻掉了：補在後面，不要漏掉方位
                         if miss:
-                            zh += "（" + "、".join(miss) + "）"
+                            zh = zh.rstrip("。") + "，" + "、".join(miss)
                     orig = "" if lang == "zh" else text
                     if lang != "zh":
                         self.flow.done(text, lang, zh, joined)

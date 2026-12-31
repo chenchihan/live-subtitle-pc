@@ -96,3 +96,6 @@ class F(_l.LlmTranslator):
     def _ask(self, *a, **k): return "（沒聽懂，請提供更多上下文）"
 q = F(tr.cfg, print); q.ok = True; q.kind = "gemma"; q.speed = 1; assert q.translate("빵고.", "ko") == "" and q.translate_ko("嗯那個", ()) == ""
 print("不顯示說明 ok")
+
+assert cl("先去洗澡（笑）", (), "씻고 올게") == "先去洗澡" and cl("先去洗澡（這句", (), "씻고 올게") == "先去洗澡" and cl("（沒聽清楚）", (), "기라고.") is None and cl("王(大)來了", (), "보스(대) 왔어") == "王(大)來了"
+print("不出現括號 ok")

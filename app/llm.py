@@ -26,6 +26,8 @@ EMPTY = re.compile(r"''|\"\"|“\s*”|‘\s*’|「\s*」|『\s*』|《\s*》|\
 def clean(zh: str, keep=(), src: str = ""):
     """中文字幕裡不該有的東西：未知字符號、沒翻到的韓文、日文。大半沒翻到就回 None。
     keep：要照原文顯示的名字。src：原文；翻不出來的名字、單字（原文裡有、最多兩個）直接顯示原文，不要挖成空白"""
+    if src and not re.search("[（(]", src):  # 原文沒有括號：括號裡都是模型自己加的，連還沒寫完的也不要
+        zh = re.sub(r"\s*[（(][^（）()]*(?:[）)]|$)", "", zh)
     held = [k for k in keep if k in zh]
     han = len(re.findall("[\u4e00-\u9fff]", zh))
     left = [x for x in dict.fromkeys(_FOREIGN.findall(zh)) if not any(x in k for k in held)]
