@@ -39,6 +39,7 @@ say("시청해 주셔서 감사합니다 구독과 좋아요 부탁드립니다"
 say(""); assert e.again(x, "가자 빨리") == "가자 빨리" and e.again(x, "뭐.") == ""
 say("가자 빨리", 3); [e.again(x, "가자 빨리") for _ in range(6)]; assert not e.ok and e.stopped; e.stop()    # 一直太慢：關掉
 say(dev=[GPU.format(600)]); e = up(); assert not e.ok; e.stop()                                             # 顯示記憶體不夠
+e = Ear(c, llm_gpu=lambda: False); say(dev=[GPU.format(5000)]); e.start(); time.sleep(1); assert e.stopped and not e.proc   # 翻譯沒擠進顯示卡：重聽不搶
 say(dev=[]); gpu.probe(); assert not models.use_ear(c)
 assert agree("ボスが来た", "ボスがきた") and not agree("보스 왔다", "ボスが来た")
 # 中文重聽：顯示記憶體夠就用顯示卡，不夠用 CPU；韓文不碰

@@ -186,6 +186,7 @@ class Controller:
                     from .asr import Recognizer
                     asr = Recognizer(self.cfg, self._on_live, self._on_final, self.b.notice.emit)
                     asr.llm_ready = lambda: self.llm.ok or self.llm.failed or not self.llm.wanted()
+                    asr.llm_gpu = lambda: not self.llm.wanted() or bool(self.llm.ok and self.llm.gpu) or not (self.cfg["use_gpu"] and gpu.seen())
                     if not adopt("asr", asr):
                         return
                     asr.start()
@@ -1080,7 +1081,7 @@ class Panel(QWidget):
         if c.running and a and models.use_accent(c.cfg):
             out.append("中文口音高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
         if c.running and translating(c.cfg):
-            out.append("高品質翻譯：" + (f"使用中（{'顯示卡' if c.llm.gpu else 'CPU'}，{models.LLM_NAME[c.llm.kind]}，約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if c.llm.wanted() and not c.llm.failed else "還沒下載，先用一般翻譯" if not c.llm.wanted() else "無法使用"))
+            out.append("高品質翻譯：" + (f"使用中（{'顯示卡' if c.llm.gpu else 'CPU，顯示記憶體不夠' if c.cfg['use_gpu'] and gpu.seen() else 'CPU'}，{models.LLM_NAME[c.llm.kind]}，約 {c.llm.speed:.1f} 秒）" if c.llm.ok else "載入中" if c.llm.wanted() and not c.llm.failed else "還沒下載，先用一般翻譯" if not c.llm.wanted() else "無法使用"))
         if c.running and c.gem.enabled():
             out.append("Gemini：" + c.gem.status())
         if c.last_notice:

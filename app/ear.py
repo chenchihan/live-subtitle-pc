@@ -34,9 +34,10 @@ def agree(a: str, b: str) -> bool:
 
 
 class Ear:
-    def __init__(self, cfg, after=None, group="ear"):
-        """after：等這個函式回 True 才啟動（先讓翻譯模型佔好顯示記憶體）"""
-        self.cfg, self.after, self.group = cfg, after, group
+    def __init__(self, cfg, after=None, group="ear", llm_gpu=None):
+        """after：等這個函式回 True 才啟動（先讓翻譯模型佔好顯示記憶體）。
+        llm_gpu：翻譯模型有沒有在顯示卡上。沒有就代表顯示記憶體很緊，重聽全部不開，不要再搶"""
+        self.cfg, self.after, self.group, self.llm_gpu = cfg, after, group, llm_gpu
         self.gpu = False
         self.proc = self.job = None
         self.ok = False
@@ -55,6 +56,7 @@ class Ear:
         if self.proc:
             try:
                 self.proc.kill()
+                self.proc.wait(3)  # 等它真的結束，顯示記憶體才會還給翻譯模型
             except Exception:
                 pass
 
@@ -63,6 +65,9 @@ class Ear:
         t0 = time.time()
         while self.after and not self.after() and time.time() - t0 < 90 and not self.stopped:
             time.sleep(.5)
+        if self.llm_gpu and not self.llm_gpu():
+            self.stop()
+            return
         g = gpu.probe() if self.cfg["use_gpu"] else None
         if not gpu.fits(self.group, g):
             g = None

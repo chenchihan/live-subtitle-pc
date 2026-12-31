@@ -107,6 +107,7 @@ class Recognizer:
         self.second = None              # 顯示卡上重聽一次的模型（ear.py）
         self.auto = self.ear = None
         self.third = None               # 中文重聽
+        self.llm_gpu = None
         self.llm_ready = None           # 翻譯模型載好了沒：讓它先佔顯示記憶體
         self.level = 0.0                # 最近的音量、已辨識句數：給設定視窗顯示狀態
         self.count = 0
@@ -211,10 +212,10 @@ class Recognizer:
         from .ear import Ear
         one = Ear.wanted(self.cfg)
         if one:
-            self.second = Ear(self.cfg, self.llm_ready)
+            self.second = Ear(self.cfg, self.llm_ready, llm_gpu=self.llm_gpu)
             self.second.start()
         if Ear.wanted(self.cfg, "eartw"):  # 一個一個載，才知道顯示記憶體還剩多少
-            self.third = Ear(self.cfg, (lambda: self.second.ok or self.second.stopped) if one else self.llm_ready, "eartw")
+            self.third = Ear(self.cfg, (lambda: self.second.ok or self.second.stopped) if one else self.llm_ready, "eartw", self.llm_gpu)
             self.third.start()
         if not self.running:
             self.stop()

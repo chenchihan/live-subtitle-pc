@@ -108,7 +108,8 @@ class LlmTranslator:
         """需要時在背景啟動；載好之前先用 NLLB"""
         if self.ok and self.proc:
             ps = self._plans(gpu.seen())
-            if ps and ps[0][0] != self.kind and models._tag(*ps[0]) not in self.slow and not models.is_slow(self.cfg, *ps[0]):
+            better = ps and (not self.gpu or models.LLM.index(ps[0][0]) < models.LLM.index(self.kind))  # 已經在顯示卡上：只往更好的換
+            if better and ps[0][0] != self.kind and models._tag(*ps[0]) not in self.slow and not models.is_slow(self.cfg, *ps[0]):
                 self.stop()  # 更好的模型下載好了：換過去
         with self._lock:
             if self._booting == self._gen or self.failed or not self.wanted() or (self.proc and self.proc.poll() is None):
@@ -232,6 +233,7 @@ class LlmTranslator:
         if p:
             try:
                 p.kill()
+                p.wait(3)  # 等它真的結束，顯示記憶體才會還回來
             except Exception:
                 pass
 

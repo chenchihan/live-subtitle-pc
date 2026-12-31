@@ -133,7 +133,8 @@ def llm_plans(cfg, saving=False, g=None):
     if cfg["mt"] in LLM:
         want = LLM.index(cfg["mt"])
         order = LLM[want:] + LLM[:want][::-1]
-        out = [(k, d) for k in order for d in ((g, None) if gpu.fits(k, g) else (None,))]
+        # 指定的放不進顯示卡：先試放得進去的較小模型（快很多），都不行才用 CPU
+        out = [(k, g) for k in order if gpu.fits(k, g)] + [(k, None) for k in order]
     else:
         out = [(k, g) for k in _on_gpu(g)]
         gb = memory_gb()

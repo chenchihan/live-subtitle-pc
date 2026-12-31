@@ -56,6 +56,7 @@ def run(dev, do, c, tr=None):
 have.update(set(models.LLM) - {"hymt"})
 tr, k, g, tried = run([D(NV)], {}, cfg()); assert (k, g, tried) == ("gemma", NV, ["gemma/Vulkan0"]), tried   # 有顯示卡：最好的模型＋顯示卡
 assert models.pick_llm(tr.cfg) == "gemma"
+gpu._seen[0] = {**gpu.seen(), "free": 700}; tr.ensure(); assert tr.ok and tr.kind == "gemma"   # 自己佔掉的顯示記憶體不能當成不夠
 tr.ensure(); assert tr.ok; tr.stop()                                                                          # 不會自己換來換去
 tr, k, g, tried = run([D(NV, 12288, 11000)], {}, cfg()); assert tried == ["gemmax/Vulkan0"] and models.pick_llm(tr.cfg) == "gemmax"; tr.stop()
 tr, k, g, tried = run([D(NV, 12288, 11000)], {"gemmax/Vulkan0": 2}, cfg()); assert (k, g) == ("gemma", NV); tr.stop()
@@ -75,6 +76,8 @@ c["mt_speed"] = {k: [s, d - 8] for k, (s, d) in c["mt_speed"].items()}; assert m
 c = cfg(); tr, k, g, tried = run([], {"gemma2/none": 1.4, "gemma/none": 2, "hymt3/none": 1.7}, c); assert (k, tried[-1]) == ("gemma2", "gemma2/none") and len(tried) == 4, tried  # 全部都慢：用最快的
 tr.ensure(); time.sleep(.2); assert tr.ok; tr.stop()
 c = cfg(mt="gemma"); tr, k, g, tried = run([D(NV)], {"Vulkan0": 1.5}, c); assert (k, g, tried) == ("gemma", NV, ["gemma/Vulkan0"]); tr.stop()  # 自己指定的：照指定
+c = cfg(mt="gemma"); tr, k, g, tried = run([D(NV, 6144, 2500)], {}, c); assert (k, g) == ("gemma2", NV), tried; tr.stop()   # 指定的放不進顯示卡：用放得進去的，不要掉到 CPU
+c = cfg(mt="gemma"); tr, k, g, tried = run([D(NV, 6144, 900)], {}, c); assert (k, g) == ("gemma", None), tried; tr.stop()
 # 用到一半變慢（遊戲吃滿顯示卡）：連 5 句太慢就換
 tr, k, g, _ = run([D(NV)], {}, cfg()); assert k == "gemma"; notes.clear()
 for _ in range(5): tr._pace(3)
