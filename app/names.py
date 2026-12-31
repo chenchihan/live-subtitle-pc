@@ -31,6 +31,13 @@ wait stop please thank thanks sorry hello hey good nice the and you your what wh
 kill dead die back left right attack move time start ready item drop kingdom server channel voice mic discord""".split())
 
 
+_EN_WORDS = dict(p.split("=") for p in """she=她 he=他 it=它 they=他們 we=我們 you=你 me=我 him=他 her=她 them=他們 us=我們 this=這個 that=那個 these=這些 those=那些
+here=這裡 there=那裡 what=什麼 why=為什麼 who=誰 when=什麼時候 where=哪裡 how=怎麼 which=哪個 yes=對 yeah=對 yep=對 no=不 nope=不 not=不是 please=拜託 sorry=抱歉
+thanks=謝謝 hello=你好 bye=掰掰 wait=等一下 stop=停 help=救我 run=快跑 left=左邊 right=右邊 back=後退 now=現在 later=等一下 again=再一次 really=真的嗎 maybe=也許 because=因為
+and=還有 but=但是 so=所以 or=或者 well=嗯 then=然後 good=不錯 nice=漂亮 great=太好了 bad=糟糕 come=過來 look=你看 see=你看 listen=聽我說 ready=準備好了 done=好了 dead=死了
+everybody=大家 everyone=大家 nothing=沒事 something=有東西 nobody=沒有人 sure=當然 exactly=沒錯 never=絕不 always=總是 today=今天 tomorrow=明天 yesterday=昨天""".split())
+
+
 def keep_terms(text: str, lang: str):
     """這句裡要照原文顯示的名字 → [(原文, 原文)]，用法和自訂詞庫一樣"""
     out = []
@@ -63,6 +70,8 @@ def single(text: str, lang: str, terms):
     for a, b in terms:  # 詞庫優先
         if a.lower() == w.lower():
             return b
+    if w.lower() in _EN_WORDS:  # 「She」不是名字
+        return _EN_WORDS[w.lower()]
     if _LATIN.fullmatch(w) and len(w) <= 20:
         return w
     if lang == "ko":

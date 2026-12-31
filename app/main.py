@@ -595,7 +595,7 @@ class Panel(QWidget):
         # 字幕紀錄
         gl = section("字幕紀錄", True)
         rec = QCheckBox("自動記錄字幕（原文＋翻譯，可匯出 TXT／SRT）", checked=cfg["record"])
-        rec.toggled.connect(lambda x: cfg.set("record", x))
+        rec.toggled.connect(self.set_record)
         gl.addWidget(rec)
         self.tlist = QListWidget()
         self.tlist.setMaximumHeight(110)
@@ -1160,6 +1160,15 @@ class Panel(QWidget):
             self.tlist.addItem(it)
         if self.tlist.count():
             self.tlist.setCurrentRow(0)
+
+    def set_record(self, on):
+        """字幕跑到一半勾選也馬上開始記，不用停止再重開"""
+        c = self.c
+        c.cfg.set("record", on)
+        if not on:
+            c.log.end()
+        elif c.running and not c.log.file:
+            c.log.begin()
 
     def delete_log(self, everything):
         from pathlib import Path

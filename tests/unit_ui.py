@@ -72,3 +72,17 @@ tr = _l.LlmTranslator(__import__("app.config", fromlist=["Config"]).Config(), pr
 assert "식은 죽 먹기지=小菜一碟" in tr._content("그건 식은 죽 먹기지")[-1]["content"]; tr.kind = "hymt3"
 assert "식은 죽 먹기지 翻译成 小菜一碟" in tr._content("그건 식은 죽 먹기지") and "자업자득" in tr._content("自作自受啦", True)
 print("成語 ok")
+
+# 單獨一個英文單字：一般單字要翻，名字才照原文
+from app import names
+assert names.single("She", "en", []) == "她" and names.single("Kevin.", "en", []) == "Kevin"
+# 紀錄：錄到一半刪掉，後面的要能繼續存、不能壞掉
+from app import transcript as ts
+x = ts.Transcript(); x.begin(); x.add("a", "一"); x.add("b", "二", 1); fx = x.file; fx.unlink()
+x.add("b c", "二三", 1, True); x.add("d", "四", 1); assert [r[3] for r in ts.lines(fx)] == ["二三", "四"]
+# 字幕跑到一半才勾「自動記錄」：馬上開始記
+from types import SimpleNamespace as NS
+from app import main as mm
+lg = ts.Transcript(); P = NS(c=NS(cfg=__import__("app.config", fromlist=["Config"]).Config(), log=lg, running=True))
+mm.Panel.set_record(P, True); assert lg.file; mm.Panel.set_record(P, False); assert lg.file is None
+print("紀錄開關、刪除後續記 ok")

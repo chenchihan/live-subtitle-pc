@@ -37,7 +37,7 @@ class Transcript:
                 return
             now = int((time.time() - self.start) * 1000)
             d = int(dur * 1000) if dur > 0 else min(6000, 800 + max(len(zh), len(orig) // 3) * 180)
-            redo = redo and self._last
+            redo = redo and self._last and self.file.exists()  # 錄到一半被刪掉：從新的檔案重新記
             st = self._last[1] if redo else max(self.last_end, now - d - 300)
             en = max(st + 800, now + 1200)
             self.last_end = en
