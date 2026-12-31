@@ -436,12 +436,21 @@ def _one(p):
     return SAY.get(k) or SAY.get(_ENDS.sub("", k))
 
 
+# 只喊一個詞（中文或英文）
+_ONE_WORD = dict(p.split("=") for p in """enemy=적 enemies=적 attack=공격 heal=힐 behind=뒤 focus=점사 retreat=후퇴 kill=죽여 gather=모여요 regroup=모여요 careful=조심해요 debuff=디버프
+guild=길드 raid=레이드 portal=포탈 teleport=텔 tele=텔 potion=포션 potions=포션 mana=마나 defend=수비 party=파티 channel=채널 monster=몹 monsters=몹 left=왼쪽 right=오른쪽 back=빠져요
+front=앞 follow=따라와요 invite=초대해 stun=스턴 revive=부활 resurrect=부활 help=도와줘요 stop=멈춰요 run=도망가요 ready=준비됐어요 lag=렉 push=밀어요 dodge=피해요
+one=하나 two=둘 three=셋 four=넷 five=다섯 six=여섯 seven=일곱 eight=여덟 nine=아홉 ten=열 敵人=적 後面=뒤 前面=앞 左邊=왼쪽 右邊=오른쪽 中間=가운데 上面=위 下面=아래""".split())
+
+
 def direct(text: str, pats):
     """不用模型就能確定的句子：報方位、常用句、只喊一個用語、「晨曦往7點走」這種叫人過去的"""
     ko = whole(text) or phrase(text)
     if ko:
         return ko
     t = text.strip(" ，。！？,.!?~")
+    if t.lower() in _ONE_WORD and not scan(pats, t):  # 詞庫優先
+        return _ONE_WORD[t.lower()] + ("?" if re.search(r"[？?]\s*$", text) else "")
     for a, b, w in scan(pats, t)[:1]:
         if a == 0:
             rest = t[b:].lstrip(" ，,、你")

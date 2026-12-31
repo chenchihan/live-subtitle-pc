@@ -15,6 +15,7 @@ hit = lambda t: [b for _, b in z.hits(P, z.read(t))]
 assert hit("补师在哪，王先生也来了") == ["힐러"] and hit("團長跟阿豪去攻城战") == ["단장", "아하오", "공성전"] and hit("你可以carry我吗") == ["캐리"], hit("團長跟阿豪去攻城战")
 assert not z.wanted("오늘") and not z.wanted("うちの") and not z.wanted("嗯。") and z.wanted("go left") and z.wanted("我的boss timer")
 assert z.unmask("NBA이 나왔고 DNA를 CEO으로", [("NBA", "보스"), ("DNA", "막타"), ("CEO", "길드")]) == "보스가 나왔고 막타를 길드로"
+assert [z.direct(w, z.terms("")) for w in ("Enemy!", "後面", "boss")] == ["적", "뒤", "보스"]
 assert z.clean("보스가 나왔어요 出來.", "王出來") == "보스가 나왔어요" and z.clean("王出來了", "王出來了") is None and z.clean("OK", "好的吧") is None
 assert z.lost("8點3個", "여덟 시에") == ["3"]
 f = glossary.parse("布洛基=브로기\n보스=王\n민수")
