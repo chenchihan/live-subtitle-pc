@@ -74,6 +74,5 @@ def film(pair, ext, n):
         return out
     except Exception as e: P("沒有字幕資料", repr(e)[:100]); return []
 MIX = [[x for p in zip(D[0], JA[0], [e for e in EN[0]] + EN[0][:1]) for x in p]]
-for n, e in (("原本", []), ("省記憶體", ["-cram", "0", "-lm", "none"]), ("省記憶體＋swa", ["-cram", "0", "-lm", "none", "--swa-full"]), ("省記憶體＋mmap", ["-cram", "0"])):
-    llm.EXTRA = e; P("設定", n); go("zh", [("韓中", "ko", D[:8]), ("混語", "ko", MIX)])
+go("zh", [("韓中", "ko", D), ("日中", "ja", JA), ("英中", "en", EN), ("混語", "ko", MIX)]); go("ko", [("中韓", "zh", [[(b, a) for a, b in d] for d in D[:6]])])
 os._exit(0)

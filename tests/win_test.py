@@ -96,7 +96,7 @@ def off():
 
 
 print("第一次開啟", p.btn.text(), "|", p.status.text(), flush=True)
-assert c.cfg["video"] and not c.cfg["lock"] and c.cfg["live_mode"] == "stable" and c.cfg["hymt"] and c.cfg["only_proc"] == "auto" and models.missing(c.cfg["lang"], "audio", models.extras(c.cfg))[1] == {"gemma": "約 5.2GB", "gemma2": "約 3.6GB", "hymt": "約 1.9GB"}[models.pick_llm(c.cfg)] and "下載並開始" in p.btn.text()
+assert c.cfg["video"] and not c.cfg["lock"] and c.cfg["live_mode"] == "stable" and c.cfg["hymt"] and c.cfg["only_proc"] == "auto" and models.missing(c.cfg["lang"], "audio", models.extras(c.cfg))[1] == {"gemma": "約 5.2GB", "gemma2": "約 3.6GB", "hymt3": "約 2.1GB"}[models.pick_llm(c.cfg)] and "下載並開始" in p.btn.text()
 print("聲音程式清單", subprocess.run([str(m.asset("proccap.exe")), "list"], capture_output=True).stdout, flush=True)
 from app import transcript  # noqa: E402
 from PySide6.QtCore import QFile  # noqa: E402

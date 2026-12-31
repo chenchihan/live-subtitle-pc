@@ -71,7 +71,7 @@ DEFAULTS = {
     "clean_seen": [],        # 已經問過要不要清理的舊檔案
     "use_gpu": True,         # 有獨立顯示卡就用來翻譯
     "mt_speed": {},          # 這台電腦試翻一句的秒數，用來挑模型
-    "mt": "auto",            # 用哪個：auto 依電腦規格 / gemma / gemma2 / hymt
+    "mt": "auto",            # 用哪個：auto 依電腦規格 / gemmax / gemma / gemma2 / hymt3
     "split_spk": True,       # 依說話的人拆句
     "ko_hq": False,          # 韓文整句用 Qwen3-ASR（較準、較吃 CPU）
     "zh_hq": True,           # 翻成韓文時，中文整句用 FireRedASR2（各地口音較準）
@@ -119,6 +119,8 @@ class Config(dict):
             self["live_mode"] = "stable"
             self.pop("spk_color", None)
             self.save()
+        if self["mt"] == "hymt":  # 輕量模型換成新版
+            self.set("mt", "hymt3")
         from . import glossary
         if self["glossary_ver"] < glossary.GAME_VER:
             self["glossary"] = glossary.with_game_terms(self["glossary"])

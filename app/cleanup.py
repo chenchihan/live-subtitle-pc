@@ -34,6 +34,7 @@ def scan(cfg, backups=None, busy=""):
     using = {busy} - {""} | set(models.needed(cfg["lang"], "audio", models.extras(cfg, "audio"))) | set(models.BASE)
     if not all(models.ready(g) for g in using):
         return []  # 要用的還沒下載齊：舊的先當備用，都不要動
+    light = next((k for k in models.HY if models.ready(k)), "")  # 翻譯太慢時換過去的，一定留著
     for d in sorted(MODEL_DIR.iterdir()):
         if d.name in KEEP or d.is_symlink():
             continue
@@ -46,8 +47,9 @@ def scan(cfg, backups=None, busy=""):
             if stale:
                 add(f"舊版{models.NAME[d.name]}模型", stale, True)
             if d.name not in using and models.ready(d.name):
-                # 翻譯模型跑太慢時會換較輕的：最輕的那個一定留著
-                if d.name != models.LLM[-1]:
+                if d.name in models.HY and d.name != light:
+                    add("舊版輕量翻譯模型", [d], True)
+                elif d.name != light:
                     add(f"{models.NAME[d.name]}模型" + (f"（{models.LLM_NAME[d.name]}）" if d.name in models.LLM else ""), [d], False)
     add("更新前的舊程式備份", _backups() if backups is None else backups, True)
     return out

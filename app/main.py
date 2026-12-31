@@ -719,8 +719,8 @@ class Panel(QWidget):
         row = QHBoxLayout()
         row.addWidget(QLabel("翻譯模型"))
         mt = QComboBox()
-        for t, k in (("自動（依電腦規格，推薦）", "auto"), ("最口語、最連貫（4.4GB，建議有獨立顯示卡）", "gemma"),
-                     ("口語（2.7GB，記憶體 16GB 以上）", "gemma2"), ("輕量（1.1GB，單句直翻）", "hymt")):
+        for t, k in (("自動（依電腦規格，推薦）", "auto"), ("最準（6.9GB，獨立顯示卡 10GB 以上）", "gemmax"), ("很口語、連貫（4.4GB，建議有獨立顯示卡）", "gemma"),
+                     ("口語（2.7GB，記憶體 16GB 以上）", "gemma2"), ("輕量（1.3GB，單句直翻）", "hymt3")):
             mt.addItem(t, k)
         mt.setCurrentIndex(max(0, mt.findData(cfg["mt"])))
         mt.currentIndexChanged.connect(lambda i: (c.llm.slow.clear(), cfg.set("mt_speed", {}), self.set_restart("mt", mt.itemData(i)), self.refresh_model()))

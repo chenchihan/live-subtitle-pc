@@ -36,14 +36,18 @@ GROUPS = {
     # 口語翻譯 Gemma 4（Apache 2.0）：看得懂前後文，用 llama.cpp 執行
     "gemma": ("ggml-org/gemma-4-E4B-it-GGUF", ["gemma-4-E4B-it-Q4_0.gguf"]),
     "gemma2": ("ggml-org/gemma-4-E2B-it-GGUF", ["gemma-4-E2B-it-Q4_0.gguf"]),
-    # 輕量翻譯（Apache 2.0）：遊戲模式、記憶體少的電腦用
+    # 10GB 以上的獨立顯示卡才跑得動，最準
+    "gemmax": ("ggml-org/gemma-4-12B-it-GGUF", ["gemma-4-12B-it-Q4_0.gguf"]),
+    # 輕量翻譯（Apache 2.0）：遊戲模式、記憶體少的電腦用。hymt 是舊版，新的還沒下載時先頂著
+    "hymt3": ("tencent/Hy-MT3-1.8B-GGUF", ["Hy-MT3-1.8B-Q4_K_M.gguf"]),
     "hymt": ("tencent/Hy-MT2-1.8B-GGUF", ["Hy-MT2-1.8B-Q4_K_M.gguf"]),
 }
 BASE = ["asr", "mt"]
-SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940, "hymt": 1080, "accent": 1180, "gemma": 4380, "gemma2": 2710}
-NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準", "hymt": "輕量翻譯", "accent": "中文口音", "gemma": "口語翻譯", "gemma2": "口語翻譯"}
-LLM = ["gemma", "gemma2", "hymt"]  # 準確度由高到低
-LLM_NAME = {"gemma": "大模型", "gemma2": "小模型", "hymt": "輕量"}
+SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940, "hymt": 1080, "hymt3": 1285, "gemmax": 6700, "accent": 1180, "gemma": 4380, "gemma2": 2710}
+NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準", "hymt": "輕量翻譯", "hymt3": "輕量翻譯", "gemmax": "口語翻譯", "accent": "中文口音", "gemma": "口語翻譯", "gemma2": "口語翻譯"}
+LLM = ["gemmax", "gemma", "gemma2", "hymt3", "hymt"]  # 準確度由高到低
+HY = ("hymt3", "hymt")  # 騰訊的翻譯模型：提示寫法和 Gemma 不同
+LLM_NAME = {"gemmax": "特大模型", "hymt3": "輕量", "gemma": "大模型", "gemma2": "小模型", "hymt": "舊輕量"}
 
 
 
@@ -89,7 +93,7 @@ def note_speed(cfg, kind, g, sec):
 
 def _on_gpu(g, total=False):
     """顯示卡跑得動的，由好到輕。大模型有一半留在一般記憶體（約 2.5GB）"""
-    return [k for k in ("gemma", "gemma2") if gpu.fits(k, g, total) and (k != "gemma" or memory_gb() >= 11)]
+    return [k for k in ("gemmax", "gemma", "gemma2") if gpu.fits(k, g, total) and (k != "gemma" or memory_gb() >= 11)]
 
 
 def pick_llm(cfg) -> str:
@@ -103,13 +107,13 @@ def pick_llm(cfg) -> str:
     gb = memory_gb()
     if gb >= 23 and ready("gemma") and not is_slow(cfg, "gemma", None):
         return "gemma"
-    return "gemma2" if gb >= 15 else "hymt"
+    return "gemma2" if gb >= 15 else "hymt3"
 
 
 def llm_plans(cfg, saving=False, g=None):
     """依序要試的（模型, 顯示卡或 None）：顯示卡優先、模型由好到輕；只列下載好的"""
     if saving:  # 遊戲模式：顯示卡留給遊戲，用最輕的
-        return [(k, None) for k in ("hymt", "gemma2", "gemma") if ready(k)]
+        return [(k, None) for k in (*HY, "gemma2", "gemma") if ready(k)]
     g = g if cfg["use_gpu"] else None
     if cfg["mt"] in LLM:
         want = LLM.index(cfg["mt"])
@@ -118,10 +122,10 @@ def llm_plans(cfg, saving=False, g=None):
     else:
         out = [(k, g) for k in _on_gpu(g)]
         gb = memory_gb()
-        cpu = ["gemma2", "gemma", "hymt"] if gb >= 15 else ["hymt", "gemma2", "gemma"]
+        cpu = ["gemma2", "gemma", *HY] if gb >= 15 else [*HY, "gemma2", "gemma"]
         if gb >= 23 and (os.cpu_count() or 4) >= 8:
-            cpu = ["gemma", "gemma2", "hymt"]
-        out += [("hymt", g)] if gpu.fits("hymt", g) and gb < 15 else []
+            cpu = ["gemma", "gemma2", *HY]
+        out += [(k, g) for k in HY if gpu.fits(k, g) and gb < 15]
         out += [(k, None) for k in cpu]
         out.sort(key=lambda p: is_slow(cfg, *p))  # 量過太慢的排到後面
     return [p for p in out if ready(p[0])]

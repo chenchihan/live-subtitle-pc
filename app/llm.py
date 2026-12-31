@@ -1,4 +1,4 @@
-"""電腦上的高品質翻譯：Gemma 4（口語、看得懂前後文）或 Hy-MT2 1.8B（輕量），用附的 llama.cpp 伺服器在本機執行。
+"""電腦上的高品質翻譯：Gemma 4（口語、看得懂前後文）或 Hy-MT3 1.8B（輕量），用附的 llama.cpp 伺服器在本機執行。
 
 只開在 127.0.0.1、每次換新的連接埠與金鑰。沒下載模型、載入失敗或逾時就回 None，由呼叫端改用 NLLB。"""
 import json
@@ -157,7 +157,7 @@ class LlmTranslator:
 
     def _serve(self, gen, kind, g=None) -> float:
         """啟動伺服器並試翻一句，回傳花的秒數"""
-        gemma = kind != "hymt"
+        gemma = kind not in models.HY
         exe = gpu.exe()
         # 沒用顯示卡時一定要明講 none，不然引擎會自己拿內建顯示來跑
         dev = ["--device", g["dev"], "-ngl", "all", "-fit", "off"] if g else ["--device", "none"]
@@ -230,14 +230,14 @@ class LlmTranslator:
     def _content(self, text, ko=False, lang="ko", terms=(), past=()):
         """terms：翻成韓文時是 zhko.terms 的樣式，否則是詞庫"""
         topic = self.cfg.get("topic", "").strip()[:100]
-        if self.kind == "hymt":
+        if self.kind in models.HY:
             return zhko.prompt(text, terms, topic) if ko else prompt(text, lang, terms, topic)
         return talk.messages(text, past, zhko.hits(terms, text) if ko else glossary.hits(terms, text), topic, ko)
 
     def _ask(self, content, timeout: float, on_text=None) -> str:
         """on_text：邊翻邊回報目前的文字"""
         body = json.dumps({"messages": content if isinstance(content, list) else [{"role": "user", "content": content}], "temperature": 0, "repeat_penalty": 1.05,
-                           **({"stop": ["\n"], "chat_template_kwargs": {"enable_thinking": False}} if self.kind != "hymt" else {}),
+                           **({"stop": ["\n"], "chat_template_kwargs": {"enable_thinking": False}} if self.kind not in models.HY else {}),
                            "max_tokens": 160, "stream": True, "cache_prompt": True}).encode()
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions", body,
                                      {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
@@ -270,7 +270,7 @@ class LlmTranslator:
                          lambda t: clean(s2t.convert(self._tidy(" ".join(t.split()), text)), keep), on_text)
 
     def _tidy(self, out, src):
-        return out if self.kind == "hymt" else talk.tidy(out, src)
+        return out if self.kind in models.HY else talk.tidy(out, src)
 
     def _pace(self, sec):
         """連續 5 句都太慢（例如遊戲把顯示卡吃滿）：換下一個"""
