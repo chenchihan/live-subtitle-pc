@@ -3,7 +3,7 @@ import collections, glob, io, json, os, random, re, subprocess, sys, time, urlli
 from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app import glossary, llm as L, s2t
+from app import glossary, llm as L, s2t, talk
 H = "https://huggingface.co/"; random.seed(11); WHO = sys.argv[1]
 P = lambda *a: print("ZK", WHO, *a, flush=True)
 get = lambda u: urllib.request.urlopen(u, timeout=60).read()
@@ -42,7 +42,16 @@ def turns(h, x, w):  # 前文當成已經翻過的對話
     return m + base(h, x, w)
 def pairs(h, x, w): return U(STY.format(w=w) + ("前文：\n" + "\n".join(f"{a} → {b}" for a, b in h) + "\n\n" if h else "") + ref(x) + "请翻译这一句：\n" + x)
 def style(h, x, w): return U(STY.format(w=w) + ref(x) + x)
-V = {"現在": base, "官方前文": off, "官方前文口語": off_say, "多輪": turns, "雙語前文": pairs, "只改口語": style}
+def shot(h, x, w): return talk.messages(x, [], glossary.hits(T, x))
+def shot_h(h, x, w): return talk.messages(x, h, glossary.hits(T, x))
+def shot_u(h, x, w):  # 沒有 system 的模型：規則放在第一句
+    m = talk.messages(x, h, glossary.hits(T, x)); m[1]["content"] = m[0]["content"] + "\n\n" + m[1]["content"]; return m[1:]
+def shot_s(h, x, w):  # 前文只給韓文，放在這句裡
+    m = talk.messages(x, [], glossary.hits(T, x))
+    if h: m[-1]["content"] = "（上文：" + " / ".join(a for a, _ in h[-3:]) + "）\n" + m[-1]["content"]
+    return m
+V = {"現在": base, "官方前文": off, "官方前文口語": off_say, "雙語前文": pairs, "範例": shot, "範例＋前文": shot_h, "範例＋前文u": shot_u, "範例＋韓文前文": shot_s}
+V.pop("官方前文口語")
 def chrf(h, r):
     h, r = re.sub(r"\W", "", h), re.sub(r"\W", "", r); f = []
     for k in range(1, 5):
@@ -92,6 +101,43 @@ D = [l.strip().splitlines() for l in """
 두 명밖에 없어 그게 문제야|只有兩個，這才是問題
 하나만 더 구하면 되겠네|再找一個就夠了吧
 내가 아는 사람한테 물어볼게|我去問問我認識的人
+~
+소리 안 들려 너 마이크 껐어?|聽不到聲音，你麥克風關了嗎？
+아 미안 꺼져 있었네|啊抱歉，原來是關著的
+혼자 십 분 동안 떠든 거야?|所以你自己講了十分鐘？
+그러니까 왜 아무도 대답 안 하나 했어|對啊，我還在想怎麼都沒人回
+진짜 웃겨 죽겠다|真的笑死我了
+~
+이거 얼마에 팔면 돼?|這個賣多少好？
+시세가 오백쯤 하던데|行情大概五百吧
+너무 싸게 올리지 마 바로 사 가|不要掛太便宜，馬上就會被買走
+그럼 육백에 올려 볼까|那掛六百看看
+안 팔리면 그때 내리면 되지|賣不掉到時候再降就好
+~
+아까 걔 누구야? 처음 보는데|剛剛那個是誰？第一次看到
+새로 온 사람이래|聽說是新來的
+말 되게 많더라|話有夠多的
+그래도 착한 것 같던데|不過人好像不錯
+너는 다 착하대|你看誰都說不錯
+~
+나 내일 못 들어올 수도 있어|我明天可能沒辦法上線
+왜 무슨 일 있어?|怎麼了，有什麼事嗎？
+엄마 생신이라 집에 가야 돼|我媽生日，要回家一趟
+그건 가야지 여기는 우리가 알아서 할게|那一定要回去啊，這邊我們會處理
+고마워 미리 말해서 다행이다|謝啦，還好有先講
+~
+뒤에 뒤에 뒤에 온다|後面後面，有人來了
+몇 명인데?|幾個人？
+하나 아니 둘이다|一個，不對，兩個
+잡을 수 있겠는데?|應該打得贏吧？
+나 피 없어 먼저 버텨 줘|我沒血了，你先撐一下
+아이고 늦었다 죽었어|哎呀來不及了，我死了
+~
+너 요즘 왜 이렇게 바빠?|你最近怎麼這麼忙？
+이직 준비하느라|在準備換工作
+헐 언제부터?|蛤，什麼時候開始的？
+한 달 됐나 아직 회사에는 말 안 했어|一個月了吧，還沒跟公司講
+비밀로 할게 걱정 마|我會保密的，放心
 """.split("~\n")]
 D = [[tuple(x.split("|")) for x in d] for d in D]
 # 半句：分開辨識出來的兩段
@@ -126,7 +172,7 @@ for a, b, r in CUT: P("半句", a, "/", b, "｜參考", r, "\nZK    分開:", ch
 # ---- 電影字幕：連續對白
 try:
     z = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen("https://object.pouta.csc.fi/OPUS-OpenSubtitles/v2018/moses/ko-zh_tw.txt.zip", timeout=300).read()))
-    ko, zh = (z.read(next(n for n in z.namelist() if n.endswith(e))).decode().splitlines() for e in (".ko", ".zh_tw"))
+    ko, zh = (z.read(next(n for n in z.namelist() if n.endswith(e))).decode().split("\n") for e in (".ko", ".zh_tw"))
     ok = lambda a, b: re.search("[가-힣]{2}", a) and len(a) > 5 and 2 <= len(b) <= 40 and re.search("[一-龥]", b) and .15 < len(b) / len(a) < 1.6
     runs = []
     for _ in range(4000):
@@ -134,11 +180,11 @@ try:
         if all(ok(ko[j], zh[j]) for j in range(i, i + 6)): runs.append([(ko[j].lstrip("- "), zh[j]) for j in range(i, i + 6)])
         if len(runs) >= (40 if WHO in ("hy18", "gemma2") else 20): break
     P("電影對白", len(runs), "段", len(ko), "句")
-    for n in ("現在", "官方前文", "官方前文口語", "多輪", "雙語前文"):
+    for n in ("現在", "官方前文", "範例", "範例＋前文", "範例＋前文u"):
         s = []; w = "电影对白"; ex = []
         for r in runs:
             h = []
             for a, b in r: o = chat(V[n](h[-4:], a, w)); h.append((a, o)); s.append(chrf(o, s2t.convert(b))); ex.append((a, o, b))
-        P("電影", n, f"{np.mean(s):.3f}", ex[:12] if n in ("現在", "官方前文口語") else "")
+        P("電影", n, f"{np.mean(s):.3f}", ex[:12] if n in ("現在", "範例＋前文") else "")
 except Exception as e: P("電影失敗", repr(e)[:200])
 os._exit(0)

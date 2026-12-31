@@ -139,7 +139,7 @@ jobs:
           python tests/accentmix.py
   context:
     if: inputs.what == 'context'
-    strategy: { fail-fast: false, matrix: { m: [hy18, hy7, gemma, gemma2, qwen] } }
+    strategy: { fail-fast: false, matrix: { m: [hy18, gemma, gemma2, qwen] } }
     name: context-${{ matrix.m }}
     runs-on: ubuntu-latest
     timeout-minutes: 100

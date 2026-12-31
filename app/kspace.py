@@ -56,3 +56,16 @@ def called(text: str):
             return []
     return [(a.form + b.form, a.form) for a, b in zip(t, t[1:])
             if a.tag == "NNP" and b.tag == "JKV" and len(a.form) >= 2 and a.end == b.start]
+
+
+def last_tag(text: str) -> str:
+    """最後一個詞的詞性（判斷句子講完了沒）；不能分析就回空字串"""
+    with _lock:
+        k = _get()
+        if k is None:
+            return ""
+        try:
+            t = [x.tag for x in k.tokenize(text) if x.tag[0] != "S"]
+        except Exception:
+            return ""
+    return t[-1] if t else ""
