@@ -44,7 +44,7 @@ def fleurs(l, n, sec=9):
     p.kill(); return C
 p = serve(["--device", "none", "--no-mmproj-offload"]); rng = np.random.default_rng(1)
 for l, k in (("ja_jp", "ja"), ("cmn_hans_cn", "zh"), ("ko_kr", "ko")):
-    C = fleurs(l, 120); s = sv(k)
+    C = fleurs(l, int(os.environ.get("N", "120"))); s = sv(k)
     for name, f in (("SenseVoice", s), ("nano", lambda x: asr(x, k))):
         e = n = 0; t0 = time.time()
         for x, ref in C: a, b = N(f(x)), N(ref); e += ed(a, b); n += len(b)
@@ -53,7 +53,7 @@ for l, k in (("ja_jp", "ja"), ("cmn_hans_cn", "zh"), ("ko_kr", "ko")):
         for sec in (.8, 1.2, 2):
             ex = []
             for x, ref in C[:14]:
-                i = np.flatnonzero(np.abs(x) > .03)[0]; y = np.concatenate([np.zeros(4800, "float32"), x[i:i + int(sec * 16000)], np.zeros(3200, "float32")]); ex.append(f"\nZK    {s(y)!r} ｜ {asr(y, 'ko')!r} ｜ {ref[:16]}")
+                i = int(np.argmax(np.abs(x) > np.abs(x).max() * .2)); y = np.concatenate([np.zeros(4800, "float32"), x[i:i + int(sec * 16000)], np.zeros(3200, "float32")]); ex.append(f"\nZK    {s(y)!r} ｜ {asr(y, 'ko')!r} ｜ {ref[:16]}")
             P("切短", sec, *ex)
         t = np.arange(24000) / 16000
         for n, y in (("靜音", np.zeros(24000)), ("白噪", rng.normal(0, .05, 24000)), ("嗶", .2 * np.sin(2 * np.pi * 440 * t)), ("爆音", rng.normal(0, .3, 24000) * np.exp(-t * 6)), ("和弦", sum(.1 * np.sin(2 * np.pi * f * t) for f in (220, 277, 330)))):
