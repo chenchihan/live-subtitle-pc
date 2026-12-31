@@ -260,3 +260,25 @@ jobs:
         run: |
           pip install -q "numpy<2.3" sherpa-onnx==2.0.3 soundfile kiwipiepy==0.26.0
           python tests/komix.py
+  mishear:
+    if: inputs.what == 'mishear'
+    strategy: { fail-fast: false, matrix: { m: [gemma, gemma2] } }
+    name: mishear-${{ matrix.m }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - env: { LOCALAPPDATA: /home/runner, GH_TOKEN: "${{ github.token }}" }
+        run: |
+          pip install -q "numpy<2.3" kiwipiepy==0.26.0
+          mkdir -p /tmp/l && cd /tmp/l
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
+          cd $GITHUB_WORKSPACE && python tests/mishear.py ${{ matrix.m }}
+  find:
+    if: inputs.what == 'find'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/koasr_find.py
