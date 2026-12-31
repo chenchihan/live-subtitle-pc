@@ -21,6 +21,7 @@ from .paths import asset
 # 日文辨識常在字中間夾空格（「場 合は」），詞庫和翻譯都會對不上
 JA_GAP = re.compile(r"(?<=[ぁ-ゖァ-ヺー一-龥々])\s+(?=[ぁ-ゖァ-ヺー一-龥々0-9])|(?<=[0-9])\s+(?=[ぁ-ゖァ-ヺ一-龥])")
 HANGUL = re.compile(r"[\uac00-\ud7a3]")
+_HAN = re.compile("[\u4e00-\u9fff]")
 KANA = re.compile(r"[\u3041-\u30ff]")
 TAG = re.compile(r"<\|[^|]*\|>")
 # Whisper 在音樂、安靜片段常見的幻覺句
@@ -104,6 +105,7 @@ class Recognizer:
         self._cv = threading.Condition()
         self.hq = None                  # 韓文高精準模型（載好才有）
         self.second = None              # 顯示卡上重聽一次的模型（ear.py）
+        self.auto = self.ear = None
         self.llm_ready = None           # 翻譯模型載好了沒：讓它先佔顯示記憶體
         self.level = 0.0                # 最近的音量、已辨識句數：給設定視窗顯示狀態
         self.count = 0
@@ -168,13 +170,30 @@ class Recognizer:
     def _load_ear(self):
         """翻成韓文時固定用「中文」辨識，短句才不會聽成別的語言；但韓國人的短句也會被硬聽成中文，
         所以另外載一份自動偵測，只用來檢查短句是不是韓文"""
-        self.ear = None
-        if self.cfg.get("target") != "ko":
+        self.ear = self.auto = None
+        if self.cfg.get("target") != "ko" and self.cfg["lang"] != "ko":
             return
         import sherpa_onnx
         d = models.group_dir("asr")
-        self.ear = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+        r = sherpa_onnx.OfflineRecognizer.from_sense_voice(
             model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"), num_threads=2, use_itn=True, language="")
+        if self.cfg.get("target") == "ko":
+            self.ear = r
+        else:
+            self.auto = r
+
+    def _chinese(self, x, first: str):
+        """選「韓文」時有人整句講中文：固定當韓文聽會中韓混雜（「那应该 왕 络问题야」），用自動偵測重聽。
+        2 秒以上的韓文，自動偵測沒有誤判成中文過（實測 332 句）；更短的要第一次就聽到中文字才算"""
+        han = len(_HAN.findall(first))
+        if self.auto is None or (len(x) < 32000 and not han):
+            return None
+        s = self.auto.create_stream()
+        s.accept_waveform(16000, x)
+        self.auto.decode_stream(s)
+        t = TAG.sub("", s.result.text).strip()
+        ok = len(_HAN.findall(t)) >= (2 if han else 4) and not HANGUL.search(t) and not KANA.search(t) and "zh" in getattr(s.result, "lang", "zh")
+        return t if ok else None
 
     def _korean(self, x) -> bool:
         if self.ear is None or len(x) > 16000 * 3:
@@ -418,7 +437,10 @@ class Recognizer:
                     t, l = decode(np.concatenate([half, seg, half]) if self.cfg["lang"] == "ja" else seg)
                 if not useful(t) and len(seg) < 24000 and not taigi and not whisper:
                     t, l = decode(np.concatenate([half, seg, half]))  # 很短的喊話常被聽成日文或空白：補靜音再聽一次
-                if self.second and self.second.ok and wait < 6 and hq is None and useful(t):
+                zh = self._chinese(seg, t) if self.cfg["lang"] == "ko" and wait < 6 and t else None
+                if zh:
+                    t, l = zh, "<|zh|>"
+                elif self.second and self.second.ok and wait < 6 and hq is None and useful(t):
                     t = self.second.again(seg, t)
                 if useful(t) and (rough or not self._korean(seg)):
                     self.count += 1

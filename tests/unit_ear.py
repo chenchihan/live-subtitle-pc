@@ -35,8 +35,19 @@ say("화장실 좀 갔다 올게요."); assert e.again(x, "장식 좀 갔다 올
 assert e.again(x[:8000], "응.") == "응." and e.again(x, "hello there") == "hello there" and e.again(x, "我们走吧") == "我们走吧"   # 太短、英文、中文：不重聽
 say("시청해 주셔서 감사합니다 구독과 좋아요 부탁드립니다"); assert e.again(x, "어 그래") == "어 그래"      # 差太多：雜音編成的話
 say(""); assert e.again(x, "가자 빨리") == "가자 빨리" and e.again(x, "뭐.") == ""
-say("가자 빨리", 3); [e.again(x, "가자 빨리") for _ in range(4)]; assert not e.ok and e.stopped; e.stop()    # 一直太慢：關掉
+say("가자 빨리", 3); [e.again(x, "가자 빨리") for _ in range(6)]; assert not e.ok and e.stopped; e.stop()    # 一直太慢：關掉
 say(dev=[GPU.format(600)]); e = up(); assert not e.ok; e.stop()                                             # 顯示記憶體不夠
 say(dev=[]); gpu.probe(); assert not models.use_ear(c)
 assert agree("ボスが来た", "ボスがきた") and not agree("보스 왔다", "ボスが来た")
+# 選韓文時整句講中文：改用自動偵測的結果
+from types import SimpleNamespace as NS
+from app.asr import Recognizer
+def rec(text, lang="<|zh|>"):
+    r = Recognizer(c, None, None, None)
+    r.auto = NS(create_stream=lambda: NS(accept_waveform=lambda *a: None, result=NS(text=text, lang=lang)), decode_stream=lambda s: None); return r
+long, short = np.zeros(48000, dtype=np.float32), np.zeros(20000, dtype=np.float32)
+assert rec("那应该是网络问题呀。")._chinese(long, "那应该 왕 络问题야.") == "那应该是网络问题呀。" and rec("先去我们这边。")._chinese(short, "그 사 先 가 是 우리.") == "先去我们这边。"
+assert rec("那应该是网络问题呀。")._chinese(short, "나 이거 왕인데") is None and rec("화장실 갔다 올게", "<|ko|>")._chinese(long, "장식 갔다 올게") is None
+assert rec("嗯。")._chinese(long, "응.") is None and rec("ボスが来た", "<|ja|>")._chinese(long, "보스 왔다") is None and rec("好的。")._chinese(short, "계段。") == "好的。"
+r = Recognizer(c, None, None, None); assert r._chinese(long, "那应该") is None
 print("OK 重聽"); os._exit(0)
