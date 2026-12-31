@@ -266,15 +266,16 @@ class LlmTranslator:
 
     def translate_ko(self, text: str, pats, on_text=None, past=()):
         """中文 → 韓文"""
-        return self._run(self._content(text, True, "zh", pats, past), lambda t: zhko.clean(self._tidy(t, text), text), on_text)
+        return self._run(self._content(text, True, "zh", pats, past), lambda t: (k := self._tidy(t, text)) and zhko.clean(k, text), on_text)
 
     def translate(self, text: str, lang: str, terms=(), on_text=None, past=()):
-        """on_text：翻到一半就先顯示（已轉成台灣繁中、清掉外文）"""
+        """沒有意義、翻不出來回空字串（不要再用別的翻）；失敗回 None。
+        on_text：翻到一半就先顯示（已轉成台灣繁中、清掉外文）"""
         if not text.strip():
             return None
         keep = [b for _, b in terms]
         return self._run(self._content(text, False, lang, terms, past),
-                         lambda t: clean(s2t.convert(self._tidy(" ".join(t.split()), text)), keep, text), on_text)
+                         lambda t: (k := self._tidy(" ".join(t.split()), text)) and clean(s2t.convert(k), keep, text), on_text)
 
     def _tidy(self, out, src):
         return out if self.kind in models.HY else talk.tidy(out, src)

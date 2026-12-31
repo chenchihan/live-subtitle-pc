@@ -87,3 +87,12 @@ from app import main as mm
 lg = ts.Transcript(); P = NS(c=NS(cfg=__import__("app.config", fromlist=["Config"]).Config(), log=lg, running=True))
 mm.Panel.set_record(P, True); assert lg.file; mm.Panel.set_record(P, False); assert lg.file is None
 print("紀錄開關、刪除後續記 ok")
+
+# 模型寫的說明不是翻譯：不要顯示
+from app import talk
+for x in ("（這句語意不夠完整，無法準確翻譯，可能需要更多上下文）", "（沒聽懂，請提供更多上下文）", "（無語）", "（這句語意", "抱歉，這句無法翻譯", "(沒聲音)"): assert talk.tidy(x, "정립 증 안죠.") == "", x
+assert talk.tidy("我先去洗半小時（笑）", "씻고 올게") == "我先去洗半小時" and talk.tidy("無法指定", "지정이 안 돼") == "無法指定" and talk.tidy("這個翻譯不出來", "번역이 안 돼") and talk.tidy("（Kevin）來了", "(Kevin) 왔어")
+class F(_l.LlmTranslator):
+    def _ask(self, *a, **k): return "（沒聽懂，請提供更多上下文）"
+q = F(tr.cfg, print); q.ok = True; q.kind = "gemma"; q.speed = 1; assert q.translate("빵고.", "ko") == "" and q.translate_ko("嗯那個", ()) == ""
+print("不顯示說明 ok")

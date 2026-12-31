@@ -346,6 +346,8 @@ class Controller:
             ko = None if not live and self.llm.behind(waiting()) else self.llm.translate_ko(body, pats, show, self.flow.context(self._joined))
             if live and not ko:
                 return None
+            if ko == "":  # 聽錯成沒意義的話：不顯示
+                return text, ""
         if not ko and tr:
             ko = zhko.clean(tr.translate_ko(body, pats), body)
         if not ko:
@@ -446,7 +448,9 @@ class Controller:
                             self._live_shown = True
                         waiting = sum(j[0] == "final" for j in list(self.tq.queue))
                         behind = self.llm.ok and self.llm.behind(waiting)  # 塞車時先用快的
-                        zh = (None if behind else self.llm.translate(text, lang, terms, partial, self.flow.context(joined))) or self._nllb(tr, text, lang, terms)
+                        zh = None if behind else self.llm.translate(text, lang, terms, partial, self.flow.context(joined))
+                        if zh is None:
+                            zh = self._nllb(tr, text, lang, terms)
                     if lang == "zh":
                         zh = glossary.zh_names(hear.fix(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), hear.words(self.cfg["glossary"])), terms)
                     elif zh and self.source() == "audio":
@@ -1158,7 +1162,7 @@ class Panel(QWidget):
         same = self._shown and self._shown[0] == key[0]
         self._shown = key
         it.setText(L(transcript.label(f)))
-        for p, pick in zip(self.pages, (lambda o, z: z or L("（沒有翻出來）"), lambda o, z: o or z)):
+        for p, pick in zip(self.pages, (lambda o, z: z or o, lambda o, z: o or z)):
             bar = p.verticalScrollBar()
             old, bottom = bar.value(), bar.value() >= bar.maximum() - 4
             p.setPlainText("\n".join(f"[{transcript.clock(f, st)}] {pick(o, z)}" for st, _, o, z in rows))
