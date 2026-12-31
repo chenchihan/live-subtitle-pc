@@ -757,7 +757,7 @@ class Panel(QWidget):
                           "• 只聽單一程式需要 Windows 11（或 Windows 10 build 20348 以上），不支援時會自動改聽整台電腦。\n"
                           "• 匯出的字幕存在「文件 → 即時繁中字幕」，紀錄和 TXT 是電腦時間，SRT 從開始字幕起算，才能配影片。\n"
                           "• 辨識和翻譯都在電腦上執行，不上傳、不限次數（Gemini 除外）。\n"
-                          "• GPLv3 開源｜原作者 steve19860004｜簡繁字典 OpenCC｜辨識 SenseVoice｜翻譯 Hy-MT2、NLLB-200（CC-BY-NC，限非商業使用）"))
+                          "• GPLv3 開源｜原作者 steve19860004｜簡繁字典 OpenCC｜辨識 SenseVoice｜翻譯 Gemma 4、Hy-MT2、NLLB-200（CC-BY-NC，限非商業使用）"))
         v.addStretch(1)
 
         # 不同電腦的字型、縮放比例不一樣：視窗至少要放得下最寬的一行，右邊才不會被切掉

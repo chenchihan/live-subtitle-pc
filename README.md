@@ -4,7 +4,7 @@
 
 - 辨識：[SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（透過 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)），中／英／日／韓／粵，自動判斷語言；其他語言（法、德、西、俄、越、泰、印尼…）用 Whisper small 多語言模型
 - **台語**：聯發科創新基地 [Breeze-ASR-26](https://huggingface.co/MediaTek-Research/Breeze-ASR-26)（Whisper large-v2 微調），聽台語直接寫成中文字，可夾雜華語；選「台語」時才下載（約 1.6GB），建議 8 核心以上的電腦
-- 翻譯：騰訊 [Hy-MT2](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF)，備援 Meta [NLLB-200](https://huggingface.co/facebook/nllb-200-distilled-600M)（CTranslate2 int8），20 多種語言 → 繁中，再用 OpenCC 轉台灣用語
+- 翻譯：[Gemma 4](https://huggingface.co/google/gemma-4-E4B-it)（Apache 2.0）參考前幾句翻成口語，沒說完的半句會接起來重翻；依記憶體自動選 E4B（24GB 以上）或 E2B（16GB 以上），記憶體較少或遊戲模式用騰訊 [Hy-MT2](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF)。備援 Meta [NLLB-200](https://huggingface.co/facebook/nllb-200-distilled-600M)（CTranslate2 int8），20 多種語言 → 繁中，再用 OpenCC 轉台灣用語
 - **反過來翻成韓文**：主畫面「翻譯方向」切到「翻成韓文」，就會聽中文（夾雜英文也可以）出韓文字幕；介面可以切換成韓文，韓文 Windows 第一次開啟會自動設好
 - 中文聽錯的同音字（各地口音）會依遊戲用語和自訂詞庫的名字修正；翻成韓文時整句改用 [FireRedASR2](https://huggingface.co/FireRedTeam/FireRedASR2-AED)（Apache 2.0）辨識，各地口音較準。讀音表與常用詞整理自 pypinyin、jieba（皆為 MIT 授權）
 - **讀畫面字幕**：影片本身有字幕（YouTube CC、遊戲字幕）時，直接讀字幕文字（[RapidOCR](https://github.com/RapidAI/RapidOCR)）再翻譯，可自動找字幕位置或手動框選
@@ -16,7 +16,7 @@
 ## 使用
 
 1. 到 [Releases](../../releases/latest) 下載 `LiveSubtitlePC.zip`，解壓縮後執行 `LiveSubtitle.exe`
-2. 按「下載並開始字幕」（約 1.9GB，只需要一次），下載好會自動開始
+2. 按「下載並開始字幕」（約 1.9～5.2GB，依電腦規格，只需要一次），下載好會自動開始
 3. 選聽到的語言；之後按 Ctrl + Alt + Z 開／關字幕
 
 之後更新：下載 `LiveSubtitle-Update.exe` 執行就好，只會換掉有改過的檔案，設定和模型都保留。

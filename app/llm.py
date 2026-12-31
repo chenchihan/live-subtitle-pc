@@ -18,7 +18,7 @@ from .config import saving
 from .paths import asset
 
 # 伺服器預設會把用過的提示存在記憶體，最多 8GB：關掉。模型只載一份，不要檔案對應＋整理過的各佔一份
-EXTRA = ["-cram", "0", "-lm", "none"]
+EXTRA = ["-cram", "0", "-lm", "none", "--swa-full"]  # swa-full：範例和前文算過就不用重算
 _FOREIGN = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3\u3041-\u30fa\u30fc-\u30ff]+")
 
 

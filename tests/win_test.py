@@ -96,7 +96,7 @@ def off():
 
 
 print("第一次開啟", p.btn.text(), "|", p.status.text(), flush=True)
-assert c.cfg["video"] and not c.cfg["lock"] and c.cfg["live_mode"] == "stable" and c.cfg["hymt"] and c.cfg["only_proc"] == "auto" and models.missing(c.cfg["lang"], "audio", models.extras(c.cfg))[1] == "約 1.9GB" and "下載並開始" in p.btn.text()
+assert c.cfg["video"] and not c.cfg["lock"] and c.cfg["live_mode"] == "stable" and c.cfg["hymt"] and c.cfg["only_proc"] == "auto" and models.missing(c.cfg["lang"], "audio", models.extras(c.cfg))[1] == {"gemma": "約 5.2GB", "gemma2": "約 3.6GB", "hymt": "約 1.9GB"}[models.pick_llm(c.cfg)] and "下載並開始" in p.btn.text()
 print("聲音程式清單", subprocess.run([str(m.asset("proccap.exe")), "list"], capture_output=True).stdout, flush=True)
 from app import transcript  # noqa: E402
 from PySide6.QtCore import QFile  # noqa: E402
@@ -216,7 +216,7 @@ assert c.cfg["lang"] == before
 if not os.environ.get("FULL_TEST"):
     print("win ok（略過選用模型）", flush=True)
     os._exit(0)
-get(lang="auto", hymt=True)
+get(lang="auto", hymt=True, mt="gemma2")
 run("高品質翻譯", 240, lambda: c.llm.ok)
 terms = m.glossary.parse(c.cfg["glossary"])
 t0 = time.time()
@@ -229,9 +229,21 @@ print(f"平均 {(time.time() - t0) / len(S):.2f} 秒", f"{c.llm.speed:.2f}", flu
 c.cfg["target"] = "ko"
 for t in KO:
     t1 = time.time(); o, k = c._to_ko(t, c.trans, False)
-    print("翻韓（Hy-MT2）", o, "→", k, f"{time.time() - t1:.2f}s", flush=True)
+    print("翻韓（Gemma）", o, "→", k, f"{time.time() - t1:.2f}s", flush=True)
     assert HANGUL(k) and not re.search("[\u4e00-\u9fff]", k), t
 c.cfg["target"] = "zh"
+# 連著講的對話：帶前文、半句接起來
+got = []
+c.b.final.connect(lambda o, z, w: got.append((o, z)))
+c.cfg["lang"] = "ko"
+for t, at in (("이거 강화 해도 될까?", (0, 1.5)), ("몇 강인데 지금?", (3, 4)), ("어제 산 활이", (6, 7)), ("생각보다 별로라서 다시 팔았어.", (7.4, 9)), ("얼마에 팔았는데?", (11, 12))):
+    c._on_final(t, "<|ko|>", 1.0, at)
+t0 = time.time()
+while len(got) < 5 and time.time() - t0 < 60:
+    QTest.qWait(50)
+print("對話", c.llm.kind, *[f"\n    {o} → {z}" for o, z in got], flush=True)
+assert c.llm.kind == "gemma2" and len(got) == 5 and got[3][0].startswith("어제 산 활이 생각보다") and all(z and not HANGUL(z) for _, z in got)
+c.cfg["lang"] = "auto"
 steps, t0 = [], time.time()
 out = c.llm.translate("거기 통제 중이라서 들어가면 죽어요, 조심하세요.", "ko", terms, lambda z: steps.append((round(time.time() - t0, 2), z)))
 print("翻譯 邊翻邊顯示", steps[:3], "…", len(steps), "→", out, f"{time.time() - t0:.2f}s", flush=True)
