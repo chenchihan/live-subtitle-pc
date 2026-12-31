@@ -137,3 +137,19 @@ jobs:
           pip install -q "numpy<2.3" sherpa-onnx soundfile soxr pyarrow PySide6
           curl -fsSL -o assets/silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
           python tests/accentmix.py
+  context:
+    if: inputs.what == 'context'
+    strategy: { fail-fast: false, matrix: { m: [hy18, hy7, gemma, gemma2, qwen] } }
+    name: context-${{ matrix.m }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - env: { LOCALAPPDATA: /home/runner, GH_TOKEN: "${{ github.token }}" }
+        run: |
+          pip install -q "numpy<2.3"
+          mkdir -p /tmp/l && cd /tmp/l
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
+          cd $GITHUB_WORKSPACE && python tests/context.py ${{ matrix.m }}
