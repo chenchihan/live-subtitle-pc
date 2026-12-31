@@ -60,3 +60,15 @@ assert cl("뽀로리 방금 죽었어", (), "뽀로리 방금 죽었어") is Non
 assert cl("ポロリ先衝了", (), "ポロリが先に行った") == "ポロリ先衝了"
 assert zhko.clean("'小布丁' 왔어요", "小布丁來了") == "'小布丁' 왔어요" and zhko.clean("'出來' 보스가 나왔어요", "王") == "보스가 나왔어요"
 print("名字照原文 ok")
+
+# 成語、俗語：換成中文的講法；長得像但不是的不要亂換
+from app import idioms
+H = lambda t, l="ko": [b for _, b in idioms.hits(t, l)]
+for t, z in (("식은죽 먹기지", "小菜一碟"), ("걔는 눈치가 없어", "白目"), ("쟤 또 뒤통수쳤어", "被背刺"), ("이거 완전 일석이조네", "一舉兩得"), ("거기서 거기야", "半斤八兩"), ("입이 가벼워서", "大嘴巴")): assert H(t) == [z], (t, H(t))
+for t in ("배가 아파서 화장실 가", "바람 맞으러 가자", "거기서 거기까지 가", "시간 보니까 늦었네", "간이 부족해", "보스 언제 떠?", "눈이 나빠"): assert H(t) == [], (t, H(t))
+assert H("それ朝飯前だよ", "ja") == ["小菜一碟"] and H("It's a piece of cake", "en") == ["小菜一碟"] and H("根本對牛彈琴", "zh") == ["소 귀에 경 읽기"]
+from app import llm as _l
+tr = _l.LlmTranslator(__import__("app.config", fromlist=["Config"]).Config(), print); tr.kind = "gemma2"
+assert "식은 죽 먹기지=小菜一碟" in tr._content("그건 식은 죽 먹기지")[-1]["content"]; tr.kind = "hymt3"
+assert "식은 죽 먹기지 翻译成 小菜一碟" in tr._content("그건 식은 죽 먹기지")[0]["content"] and "자업자득" in tr._content("自作自受啦", True)[0]["content"]
+print("成語 ok")

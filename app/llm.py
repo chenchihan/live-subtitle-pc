@@ -12,7 +12,7 @@ import threading
 import time
 import urllib.request
 
-from . import glossary, gpu, models, s2t, talk, zhko
+from . import glossary, gpu, idioms, models, s2t, talk, zhko
 from .config import saving
 
 # 伺服器預設會把用過的提示存在記憶體，最多 8GB：關掉。模型只載一份，不要檔案對應＋整理過的各佔一份
@@ -43,12 +43,11 @@ def clean(zh: str, keep=(), src: str = ""):
     return zh if any(c.isalnum() for c in zh) else None
 
 
-def prompt(text: str, lang: str, terms, topic: str = "") -> str:
+def prompt(text: str, lang: str, found, topic: str = "") -> str:
     """固定不變的說明放最前面：伺服器會記住算過的開頭，每句只需要算後面不同的部分"""
     src = topic or ("韩国网络游戏玩家的语音聊天" if lang == "ko" else "")
     head = (f"将以下{src or '文本'}翻译为中文，" + ("说话口语化，" if src or lang == "ja" else "") +
             "注意只需要输出翻译后的结果，不要额外解释。\n\n")
-    found = glossary.hits(terms, text)
     ref = "参考下面的翻译：\n" + "\n".join(f"{a} 翻译成 {b}" for a, b in found) + "\n\n" if found else ""
     return head + ref + text
 
@@ -237,9 +236,10 @@ class LlmTranslator:
     def _content(self, text, ko=False, lang="ko", terms=(), past=()):
         """terms：翻成韓文時是 zhko.terms 的樣式，否則是詞庫"""
         topic = self.cfg.get("topic", "").strip()[:100]
+        found = (zhko.hits(terms, text) if ko else glossary.hits(terms, text)) + idioms.hits(text, "zh" if ko else lang)
         if self.kind in models.HY:
-            return zhko.prompt(text, terms, topic) if ko else prompt(text, lang, terms, topic)
-        return talk.messages(text, past, zhko.hits(terms, text) if ko else glossary.hits(terms, text), topic, ko)
+            return zhko.prompt(text, terms, topic, idioms.hits(text, "zh")) if ko else prompt(text, lang, found, topic)
+        return talk.messages(text, past, found, topic, ko)
 
     def _ask(self, content, timeout: float, on_text=None) -> str:
         """on_text：邊翻邊回報目前的文字"""

@@ -475,9 +475,9 @@ def lead(text: str):
 
 
 # ---------- 模型 ----------
-def prompt(text: str, pats, topic: str = "") -> str:
+def prompt(text: str, pats, topic: str = "", more=()) -> str:
     head = "将以下" + (topic or "网络游戏玩家的语音聊天") + "翻译为韩语，使用口语化的敬语（해요체），注意只需要输出翻译后的结果，不要额外解释。\n\n"
-    found = hits(pats, text)
+    found = [*hits(pats, text), *more]
     ref = "参考下面的翻译：\n" + "\n".join(f"{simp(a)} 翻译成 {b}" for a, b in found) + "\n\n" if found else ""
     return head + ref + simp(text)
 
