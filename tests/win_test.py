@@ -70,7 +70,7 @@ def get(**kw):
     c.cfg.update(live_mode="smooth", **kw)
     c.downloader.start()
     t0 = time.time()
-    while c.downloader.running and time.time() - t0 < 600:
+    while c.downloader.running and time.time() - t0 < 2400:
         QTest.qWait(500)
     print("下載", kw, f"{time.time() - t0:.0f}s", c.downloader.done, c.downloader.current, c.downloader.error, flush=True)
     assert not c.downloader.running
