@@ -76,6 +76,7 @@ print("成語 ok")
 # 單獨一個英文單字：一般單字要翻，名字才照原文
 from app import names
 assert names.single("She", "en", []) == "她" and names.single("Kevin.", "en", []) == "Kevin"
+assert names.single("Enemy!", "en", []) == "敵人" and names.single("에너미", "ko", __import__("app.glossary", fromlist=["x"]).parse(__import__("app.glossary", fromlist=["x"]).GAME_KO)) == "敵人"
 # 紀錄：錄到一半刪掉，後面的要能繼續存、不能壞掉
 from app import transcript as ts
 x = ts.Transcript(); x.begin(); x.add("a", "一"); x.add("b", "二", 1); fx = x.file; fx.unlink()

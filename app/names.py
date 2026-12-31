@@ -35,7 +35,14 @@ _EN_WORDS = dict(p.split("=") for p in """she=她 he=他 it=它 they=他們 we=�
 here=這裡 there=那裡 what=什麼 why=為什麼 who=誰 when=什麼時候 where=哪裡 how=怎麼 which=哪個 yes=對 yeah=對 yep=對 no=不 nope=不 not=不是 please=拜託 sorry=抱歉
 thanks=謝謝 hello=你好 bye=掰掰 wait=等一下 stop=停 help=救我 run=快跑 left=左邊 right=右邊 back=後退 now=現在 later=等一下 again=再一次 really=真的嗎 maybe=也許 because=因為
 and=還有 but=但是 so=所以 or=或者 well=嗯 then=然後 good=不錯 nice=漂亮 great=太好了 bad=糟糕 come=過來 look=你看 see=你看 listen=聽我說 ready=準備好了 done=好了 dead=死了
-everybody=大家 everyone=大家 nothing=沒事 something=有東西 nobody=沒有人 sure=當然 exactly=沒錯 never=絕不 always=總是 today=今天 tomorrow=明天 yesterday=昨天""".split())
+everybody=大家 everyone=大家 nothing=沒事 something=有東西 nobody=沒有人 sure=當然 exactly=沒錯 never=絕不 always=總是 today=今天 tomorrow=明天 yesterday=昨天
+enemy=敵人 enemies=敵人 boss=王 attack=攻擊 heal=補血 healer=補師 buff=增益 debuff=減益 tank=坦克 guild=公會 raid=團本 portal=傳送門 teleport=傳送 tele=傳送 potion=藥水
+potions=藥水 mana=魔力 behind=後面 gather=集合 regroup=集合 assemble=集合 retreat=撤退 focus=集火 kill=殺 push=推進 fight=開打 defend=防守 defense=防守 party=隊伍 channel=頻道
+monster=怪 monsters=怪 mob=小怪 mobs=小怪 down=下面 up=上面 front=前面 careful=小心 follow=跟上 need=需要 invite=邀請我 castle=城堡 north=北邊 south=南邊 east=東邊 west=西邊
+resurrect=復活 revive=復活 stun=暈眩 stunned=被暈了 dodge=閃開 hide=躲起來 trap=陷阱 item=道具 weapon=武器 armor=防具 drop=掉寶 skill=技能 ultimate=大招 level=等級 lag=好卡
+lagging=好卡 disconnected=斷線了 charge=衝 engage=開打 base=基地 server=伺服器 player=玩家 players=玩家 target=目標 reset=重置 start=開始 finish=結束 finished=結束了 win=贏了 lose=輸了 lost=輸了
+victory=勝利 defeat=輸了 cancel=取消 middle=中間 center=中間 top=上面 bottom=下面 inside=裡面 outside=外面 quick=快點 quickly=快點 hurry=快點 slow=慢一點 faster=快一點 slowly=慢一點
+one=一 two=二 three=三 four=四 five=五 six=六 seven=七 eight=八 nine=九 ten=十 perfect=完美 awesome=太強了 amazing=太強了 crazy=太扯了 damn=可惡 clear=清掉了 cleared=清掉了 full=滿了 empty=空的""".split())
 
 
 def keep_terms(text: str, lang: str):
