@@ -1,6 +1,7 @@
 """即時繁中字幕 電腦版：電腦播放的任何聲音 → SenseVoice 辨識 → NLLB 翻成台灣繁中 → 置頂字幕。"""
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -297,6 +298,16 @@ class Controller:
         zh = phrases.splice(text, run, lang) if lang in ("ko", "ja") else run(text)
         return clean(zh, [b for _, b in terms], text) or ""
 
+    _asked = False
+
+    def _filler(self, orig, zh) -> bool:
+        """「응」「음」「아」這種應聲：不佔字幕，免得蓋掉前一句（紀錄照樣有）。前一句是問句時可能是回答，照常顯示"""
+        core = lambda s: re.sub(r"[\W_]+", "", s)
+        o, z = core(orig), core(zh)
+        hide = re.fullmatch("[응음어아으흠嗯啊呃喔哦うんあえ]*", o) and re.fullmatch("[嗯啊呃喔哦欸蛤]+", z) and not self._asked
+        self._asked = zh.rstrip().endswith(("？", "?"))
+        return bool(hide)
+
     def _to_ko(self, text, tr, live, gap=None):
         """聽到中文（可以夾雜英文）→（中文原文, 韓文）；不是中文、英文就回 None"""
         text = zhko.read(text, self.cfg["glossary"])
@@ -332,7 +343,7 @@ class Controller:
         if not ko and self.llm.ok:
             if live and saving(self.cfg):
                 return None
-            ko = None if not live and waiting() > 2 else self.llm.translate_ko(body, pats, show, self.flow.context(self._joined))
+            ko = None if not live and self.llm.behind(waiting()) else self.llm.translate_ko(body, pats, show, self.flow.context(self._joined))
             if live and not ko:
                 return None
         if not ko and tr:
@@ -433,7 +444,8 @@ class Controller:
                                 return  # 畫面上已經有更長的半句：不要縮回去重新長
                             self.b.live.emit(o, t)
                             self._live_shown = True
-                        behind = sum(j[0] == "final" for j in list(self.tq.queue)) > 2  # 塞車時先用快的
+                        waiting = sum(j[0] == "final" for j in list(self.tq.queue))
+                        behind = self.llm.ok and self.llm.behind(waiting)  # 塞車時先用快的
                         zh = (None if behind else self.llm.translate(text, lang, terms, partial, self.flow.context(joined))) or self._nllb(tr, text, lang, terms)
                     if lang == "zh":
                         zh = glossary.zh_names(hear.fix(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), hear.words(self.cfg["glossary"])), terms)
@@ -445,7 +457,7 @@ class Controller:
                     if lang != "zh":
                         self.flow.done(text, lang, zh, joined)
                     # 前半句已經即時顯示過，長句才只播最後一段；沒顯示過就整句播完
-                    if zh:
+                    if zh and not self._filler(orig, zh):
                         self.b.final.emit(orig, zh, self._live_shown)
                     self._live_shown, self._live_len = False, 0
                     self.log.add(orig, zh, dur, joined)

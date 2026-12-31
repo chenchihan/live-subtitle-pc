@@ -279,6 +279,14 @@ class LlmTranslator:
     def _tidy(self, out, src):
         return out if self.kind in models.HY else talk.tidy(out, src)
 
+    def _limit(self) -> float:
+        """最多等幾秒：平常 0.5 秒的電腦等到 4 秒就是顯示卡被遊戲佔住了，先用別的翻，不要讓後面整排卡住"""
+        return min(8.0, max(4.0, self.speed * 8))
+
+    def behind(self, waiting: int) -> bool:
+        """後面排了幾句才改用快但較差的翻譯：翻得快的電腦可以多等幾句，自己追得上"""
+        return waiting > max(2, min(8, int(4 / max(self.speed, .3))))
+
     def _pace(self, sec):
         """連續 5 句都太慢（例如遊戲把顯示卡吃滿）：換下一個"""
         self._late = self._late + 1 if sec > (4 if self.cfg["mt"] in models.LLM else 2.5) else 0
@@ -307,11 +315,11 @@ class LlmTranslator:
                     on_text(zh)
         try:
             t0 = time.time()
-            out = fin(self._ask(content, 8, part if on_text else None))
+            out = fin(self._ask(content, self._limit(), part if on_text else None))
             self._pace(time.time() - t0)
             return out
         except TimeoutError:
-            self._pace(8.0)
+            self._pace(self._limit())
             return None
         except Exception:
             return None

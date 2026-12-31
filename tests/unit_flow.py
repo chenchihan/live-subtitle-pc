@@ -27,10 +27,17 @@ class LLM:
     ok = True
     def translate(self, text, lang, terms=(), on=None, past=()): seen.append((text, list(past))); return "譯" + str(len(seen))
     def stop(self): pass
+    def behind(self, n): return n > 2
 c.llm = LLM(); c.cfg["lang"] = "ko"; c.b.final.connect(lambda o, z, w: got.append((o, z)))
 for a in (("어제 산 활이", (0, 1)), ("생각보다 별로라서 다시 팔았어", (1.3, 3)), ("그래서 얼마 받았는데?", (6, 7))): c._on_final(a[0], "ko", 1.0, a[1])
 t0 = time.time()
 while len(got) < 3 and time.time() - t0 < 20: app.processEvents(); time.sleep(.01)
 print(seen, got)
 assert seen[1] == ("어제 산 활이 생각보다 별로라서 다시 팔았어", []) and seen[2][1] == [(seen[1][0], "譯2")]
+from app import numfix, llm as L
+assert numfix.fix("이 십 팔 분쯤부터", "ko") == "28분쯤부터" and numfix.fix("십 분 뒤", "ko") == "10분 뒤" and numfix.fix("삼십 분 늦었어", "ko") == "30분 늦었어", numfix.fix("이 십 팔 분쯤부터", "ko")
+assert numfix.lost("30분 씻으러", "先去洗半小時") == [] and numfix.lost("28분", "二十八分") == [] and numfix.lost("7시", "往那邊走") == ["7"]
+f = c._filler; c._asked = False
+assert f("응.", "嗯") and f("", "嗯。") and f("아.", "啊") and not f("네.", "嗯") and not f("이거 돼?", "這個可以嗎？") and not f("응.", "嗯") and f("응.", "嗯")
+x = L.LlmTranslator(c.cfg, print); x.speed = .5; assert x._limit() == 4 and not x.behind(8) and x.behind(9); x.speed = 1.9; assert x.behind(3) and x._limit() == 8
 print("OK 前文與半句"); os._exit(0)

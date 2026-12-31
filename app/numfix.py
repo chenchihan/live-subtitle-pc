@@ -12,6 +12,7 @@ _KN = "|".join(sorted(_KW, key=len, reverse=True))
 _ZN = {"一": 1, "二": 2, "两": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12}
 _JW = {"ワン": 1, "ツー": 2, "スリー": 3, "フォー": 4, "ファイブ": 5, "シックス": 6, "セブン": 7, "エイト": 8, "ナイン": 9, "テン": 10,
        "さん": 3, "しち": 7, "なな": 7, "ろく": 6, "はち": 8, "じゅう": 10}
+_SK = "영일이삼사오육칠팔구"
 _JN = "|".join(sorted(_JW, key=len, reverse=True))
 _CLOCK = r"o'?\s?clock"
 
@@ -24,6 +25,9 @@ def fix(text: str, lang: str) -> str:
         t = re.sub(rf"\b((?:go|come|move|run|back|head)(?:\s+to)?|at)\s+({_EW})(?=\s*(?:[.,!?]|$|now\b|go\b))", lambda m: f"{m[1]} {_EN[m[2].lower()]}", t, flags=re.I)
         t = re.sub(rf"^\s*({_EW})(?=[\s.,!?]*$)", lambda m: str(_EN[m[1].lower()]), t, flags=re.I)
     elif lang == "ko":
+        # 「이 십 팔 분」空格切開的漢字數字＋分、秒、年、個：合成 28
+        t = re.sub(r"(?<![가-힣])([이삼사오육칠팔구]?)\s?십\s?([일이삼사오육칠팔구]?)\s?(?=(?:분|초|년|개월|퍼|프로)(?!명|위|노|배|석))",
+                   lambda m: str((_SK.index(m[1]) if m[1] else 1) * 10 + (_SK.index(m[2]) if m[2] else 0)), t)
         t = re.sub(rf"(?<![가-힣0-9])({_KN})\s?(?:시|어\s?클락)(?=\s|[.,!?]|$|에|로|으로|방향|쪽|반|부터|까지|정각)", lambda m: f"{_KW[m[1]]}시", t)
         # 「세븐으로 가」常被聽成「세 번으로 가」（三次），但韓文不會這樣講
         t = re.sub(r"(?<![가-힣])(?:세\s?번|세븐|쎄븐)(?=으로\s?(?:가|와|오|이동|빠|붙|모|갑|갈))", "7", t)
@@ -76,10 +80,13 @@ _DIG = re.compile(r"\d+")
 _CN = "零一二三四五六七八九十"
 
 
+def _zh_num(v: int) -> str:
+    return (_CN[v] if v <= 10 else ("" if v < 20 else _CN[v // 10]) + "十" + (_CN[v % 10] if v % 10 else ""))
+
+
 def lost(src: str, zh: str):
     """原文裡有、譯文卻沒有的數字"""
     def has(n):
         v = int(n)
-        cn = [_CN[v]] if v <= 10 else ["十" + _CN[v - 10]] if v < 20 else []
-        return n in _DIG.findall(zh) or any(c in zh for c in cn + (["兩", "两"] if v == 2 else []))
+        return n in _DIG.findall(zh) or _zh_num(v) in zh or (v == 2 and re.search("[兩两]", zh)) or (v == 30 and "半" in zh) or (v == 15 and "刻" in zh)
     return [n for n in dict.fromkeys(_DIG.findall(src)) if len(n) <= 2 and not has(n)]
