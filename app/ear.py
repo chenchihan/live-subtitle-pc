@@ -1,0 +1,131 @@
+"""韓文、日文聽第二次：先用 SenseVoice 聽（快、會分語言），再用顯示卡上的 Cohere Transcribe 2.0 nano 重聽一次。
+實測錯字率：韓文 11.7%→7.2%、日文 7.2%→3.9%；中文反而變差，不用。只在有獨立顯示卡、記憶體夠時啟動，有任何問題就用原本的結果。"""
+import io
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import threading
+import time
+import urllib.request
+import uuid
+import wave
+
+import numpy as np
+
+from . import gpu, models
+from .config import saving
+
+_HG, _KN = re.compile("[\uac00-\ud7a3]"), re.compile("[\u3041-\u30fa]")
+
+
+def lang_of(t: str):
+    return "ko" if _HG.search(t) else "ja" if _KN.search(t) else None
+
+
+def agree(a: str, b: str) -> bool:
+    """重聽的結果要和第一次差不多長、同一種語言；差太多多半是把雜音編成話"""
+    n, k = (sum(c.isalnum() for c in x) for x in (a, b))
+    return bool(n) and lang_of(a) == lang_of(b) and n <= 2 * k + 3 and k <= 2 * n + 3
+
+
+class Ear:
+    def __init__(self, cfg, after=None):
+        """after：等這個函式回 True 才啟動（先讓翻譯模型佔好顯示記憶體）"""
+        self.cfg, self.after = cfg, after
+        self.proc = self.job = None
+        self.ok = False
+        self.stopped = False
+        self._bad = 0
+
+    @staticmethod
+    def wanted(cfg) -> bool:
+        return models.use_ear(cfg) and models.ready("ear") and not saving(cfg)
+
+    def start(self):
+        threading.Thread(target=self._boot, daemon=True, name="ear").start()
+
+    def stop(self):
+        self.stopped, self.ok = True, False
+        if self.proc:
+            try:
+                self.proc.kill()
+            except Exception:
+                pass
+
+    def _boot(self):
+        from .llm import _die_with_us
+        t0 = time.time()
+        while self.after and not self.after() and time.time() - t0 < 90 and not self.stopped:
+            time.sleep(.5)
+        g = gpu.probe()
+        if self.stopped or not gpu.fits("ear", g):
+            return
+        try:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                self.port = s.getsockname()[1]
+            self.key = secrets.token_hex(16)
+            d, (m, mm) = models.group_dir("ear"), models.GROUPS["ear"][1]
+            self.proc = subprocess.Popen(
+                [str(gpu.exe()), "-m", str(d / m), "--mmproj", str(d / mm), "-t", "2", "-c", "2048", "-np", "1", "--jinja", "-cram", "0", "-lm", "none",
+                 "--device", g["dev"], "-ngl", "all", "-fit", "off", "--host", "127.0.0.1", "--port", str(self.port)],
+                env={**os.environ, "LLAMA_API_KEY": self.key, "MTMD_BACKEND_DEVICE": g["dev"]}, cwd=str(gpu.exe().parent),
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
+            try:
+                self.job = _die_with_us(self.proc)
+            except Exception:
+                pass
+            t0 = time.time()
+            while time.time() - t0 < 60 and self.proc.poll() is None and not self.stopped:
+                try:
+                    urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=2).close()
+                    self._ask(np.zeros(16000, dtype=np.float32), "ko", 30)  # 暖機
+                    self.ok = not self.stopped
+                    break
+                except OSError:
+                    time.sleep(.3)
+        except Exception:
+            pass
+        if not self.ok:
+            self.stop()
+
+    def _ask(self, x, lang: str, timeout: float) -> str:
+        b = io.BytesIO()
+        with wave.open(b, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+        u = uuid.uuid4().hex
+        part = lambda k, v: f'--{u}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+        body = (part("language", lang) + part("temperature", "0") + part("response_format", "json") +
+                f'--{u}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode() +
+                b.getvalue() + f"\r\n--{u}--\r\n".encode())
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/audio/transcriptions", body,
+                                     {"Content-Type": f"multipart/form-data; boundary={u}", "Authorization": f"Bearer {self.key}"})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
+            return json.load(r)["text"].strip()
+
+    def again(self, x, first: str) -> str:
+        """重聽一次；不確定、太慢就回原本的 first"""
+        lang = lang_of(first)
+        if not self.ok or not lang or len(x) < 16000:  # 不到一秒的應聲：聽兩次也沒有比較準
+            return first
+        t0 = time.time()
+        try:
+            t = self._ask(x, lang, 2.5)
+            if not t and sum(c.isalnum() for c in first) <= 2:
+                self._bad = 0
+                return ""  # 靜音、雜音會被 SenseVoice 聽成「그.」：這個模型說沒有人講話就不顯示
+        except Exception:
+            t = ""
+        good = agree(t, first)
+        # 太慢或一直對不上（顯示卡被佔住、驅動有問題）：這次開程式就不再用
+        self._bad = 0 if good and time.time() - t0 < 1.5 else self._bad + 1
+        if self._bad >= 6:
+            self.stop()
+        return t if good else first

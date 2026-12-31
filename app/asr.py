@@ -103,6 +103,8 @@ class Recognizer:
         self._segs = deque()            # 切好、等著辨識的句子
         self._cv = threading.Condition()
         self.hq = None                  # 韓文高精準模型（載好才有）
+        self.second = None              # 顯示卡上重聽一次的模型（ear.py）
+        self.llm_ready = None           # 翻譯模型載好了沒：讓它先佔顯示記憶體
         self.level = 0.0                # 最近的音量、已辨識句數：給設定視窗顯示狀態
         self.count = 0
         self._busy = False
@@ -113,6 +115,8 @@ class Recognizer:
 
     def stop(self):
         self.running = False
+        if self.second:
+            self.second.stop()
         with self._cv:
             self._cv.notify_all()
 
@@ -183,6 +187,13 @@ class Recognizer:
 
     def _load_hq(self):
         """高精準模型：在背景載入，載好之前先用 SenseVoice 出字幕"""
+        from .ear import Ear
+        if Ear.wanted(self.cfg):
+            self.second = Ear(self.cfg, self.llm_ready)
+            self.second.start()
+            if not self.running:
+                self.second.stop()
+            return
         if models.use_accent(self.cfg) and models.ready("accent") and not saving(self.cfg):
             try:
                 import sherpa_onnx
@@ -407,6 +418,8 @@ class Recognizer:
                     t, l = decode(np.concatenate([half, seg, half]) if self.cfg["lang"] == "ja" else seg)
                 if not useful(t) and len(seg) < 24000 and not taigi and not whisper:
                     t, l = decode(np.concatenate([half, seg, half]))  # 很短的喊話常被聽成日文或空白：補靜音再聽一次
+                if self.second and self.second.ok and wait < 6 and hq is None and useful(t):
+                    t = self.second.again(seg, t)
                 if useful(t) and (rough or not self._korean(seg)):
                     self.count += 1
                     self.on_final(t, l, len(seg) / 16000, at)

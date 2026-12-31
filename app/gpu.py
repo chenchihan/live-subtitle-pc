@@ -11,7 +11,7 @@ _LINE = re.compile(r"^\s*(\S+): (.+) \((\d+) MiB, (\d+) MiB free\)\s*$", re.M)
 # 內建顯示、軟體模擬的名稱
 _NOT = re.compile(r"llvmpipe|swiftshader|basic render|virtual|adreno|intel(?!.*\b[ab]\d{3})|"
                   r"radeon(?:\(tm\))? graphics|radeon(?:\(tm\))? \d{3}m\b|vega (?:3|[6-9]|1[01])\b", re.I)
-NEED = {"gemma": 3300, "gemma2": 1900, "hymt": 1900, "hymt3": 2100, "gemmax": 8100}  # 需要的可用顯示記憶體（MB）：實測 2500／1200／1200／1400／7300，留空間給畫面和遊戲
+NEED = {"gemma": 3300, "gemma2": 1900, "hymt": 1900, "hymt3": 2100, "gemmax": 8100, "ear": 1100}  # 需要的可用顯示記憶體（MB）：實測 2500／1200／1200／1400／7300，留空間給畫面和遊戲
 _seen = [None]
 
 

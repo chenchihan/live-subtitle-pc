@@ -1,0 +1,42 @@
+"""重聽：對得上才採用、太慢或亂編就用原本的、沒有顯示卡不啟動"""
+import json, os, stat, sys, tempfile, time
+from pathlib import Path
+os.environ["LOCALAPPDATA"] = T = tempfile.mkdtemp(); sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+F = Path(T) / "srv"; S = Path(T) / "say.json"
+F.write_text(f"#!{sys.executable}\n" + r'''
+import json, sys, time, http.server
+a = sys.argv; P = lambda: json.load(open(%r))
+if "--list-devices" in a: print("Available devices:"); [print("  " + x) for x in P()["dev"]]; sys.exit()
+assert a[a.index("--device") + 1] == "Vulkan0"
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(s, *x): pass
+    def do_GET(s): s.send_response(200); s.end_headers()
+    def do_POST(s):
+        b = s.rfile.read(int(s.headers["Content-Length"])); assert b"RIFF" in b and b'name="language"' in b and s.headers["Authorization"]; p = P(); time.sleep(p["sleep"])
+        s.send_response(200); s.end_headers(); s.wfile.write(json.dumps({"text": p["say"]}).encode())
+http.server.HTTPServer(("127.0.0.1", int(a[a.index("--port") + 1])), H).serve_forever()
+''' % str(S)); F.chmod(F.stat().st_mode | stat.S_IEXEC); os.environ["LLAMA_SERVER"] = str(F)
+import numpy as np
+from app import gpu, models
+from app.config import Config
+from app.ear import Ear, agree
+GPU = "Vulkan0: NVIDIA GeForce GTX 1660 Ti (6144 MiB, {} MiB free)"
+say = lambda t="", sleep=0, dev=(GPU.format(3000),): S.write_text(json.dumps(dict(say=t, sleep=sleep, dev=list(dev))))
+c = Config(); c.update(lang="ko", target="zh"); say(); gpu.probe()
+assert models.use_ear(c) and "ear" in models.extras(c) and not Ear.wanted(c)          # 還沒下載
+d = models.group_dir("ear"); d.mkdir(parents=True); (d / "ok").write_text("1"); assert Ear.wanted(c)
+for k, v in (("lang", "zh"), ("target", "ko"), ("use_gpu", False), ("video", False)): x = Config(); x.update({**c, k: v}); assert not Ear.wanted(x), k
+def up(cfg=c):
+    e = Ear(cfg); e.start(); t = time.time()
+    while not e.ok and not e.stopped and time.time() - t < 8: time.sleep(.05)
+    return e
+x = np.zeros(32000, dtype=np.float32); e = up(); assert e.ok
+say("화장실 좀 갔다 올게요."); assert e.again(x, "장식 좀 갔다 올게요") == "화장실 좀 갔다 올게요."
+assert e.again(x[:8000], "응.") == "응." and e.again(x, "hello there") == "hello there" and e.again(x, "我们走吧") == "我们走吧"   # 太短、英文、中文：不重聽
+say("시청해 주셔서 감사합니다 구독과 좋아요 부탁드립니다"); assert e.again(x, "어 그래") == "어 그래"      # 差太多：雜音編成的話
+say(""); assert e.again(x, "가자 빨리") == "가자 빨리" and e.again(x, "뭐.") == ""
+say("가자 빨리", 3); [e.again(x, "가자 빨리") for _ in range(4)]; assert not e.ok and e.stopped; e.stop()    # 一直太慢：關掉
+say(dev=[GPU.format(600)]); e = up(); assert not e.ok; e.stop()                                             # 顯示記憶體不夠
+say(dev=[]); gpu.probe(); assert not models.use_ear(c)
+assert agree("ボスが来た", "ボスがきた") and not agree("보스 왔다", "ボスが来た")
+print("OK 重聽"); os._exit(0)
