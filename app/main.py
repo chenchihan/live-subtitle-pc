@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QChe
                                QProgressBar, QPushButton, QScrollArea, QSlider, QStyle, QTabWidget,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import flow, glossary, gpu, hear, hotkey, kspace, models, names, numfix, phrases, s2t, transcript, webwin
+from . import cleanup, flow, glossary, gpu, hear, hotkey, kspace, models, names, numfix, phrases, s2t, transcript, webwin
 from .audio import LoopbackCapture
 from .config import LANG_LABEL, LANGS, Config, need_whisper, saving, translating
 from . import i18n, zhko
@@ -542,6 +542,7 @@ class Panel(QWidget):
         self.mlabel = hint("")
         self.bar = QProgressBar()
         self.dl_btn = QPushButton("下載模型", clicked=self.download)
+        QTimer.singleShot(4000, lambda: self.clean_old(True))  # 更新後有用不到的舊檔案就問一次
         for w in (self.status, self.diag, self.btn, self.mlabel, self.bar, self.dl_btn, self.stop_btn):
             gl.addWidget(w)
         gl.addWidget(hint("在任何程式按 <b>Ctrl + Alt + Z</b> 開／關字幕。字幕條可以用滑鼠拖曳；關掉這個視窗會縮到右下角的「字」圖示。"))
@@ -728,6 +729,7 @@ class Panel(QWidget):
         vk = QCheckBox("用獨立顯示卡翻譯（比較快；遊戲變卡再關掉）", checked=cfg["use_gpu"])
         vk.toggled.connect(lambda x: (c.llm.slow.clear(), cfg.set("mt_speed", {}), self.set_restart("use_gpu", x), self.refresh_model()))
         gl.addWidget(vk)
+        gl.addWidget(QPushButton("清理用不到的舊模型和備份", clicked=lambda: self.clean_old()))
         hq = QCheckBox("韓文高精準辨識（很吃 CPU，通常不需要）", checked=cfg["ko_hq"])
         hq.toggled.connect(lambda x: (self.set_restart("ko_hq", x), self.lang_note(), self.refresh_model()))
         gl.addWidget(hq)
@@ -999,6 +1001,48 @@ class Panel(QWidget):
 
     def download(self):
         self.c.downloader.start(lambda ok: self.c.alive and self.c.llm.ensure())
+
+    def clean_old(self, auto=False):
+        """列出用不到的檔案，勾選後移到資源回收筒。auto：開程式時自己檢查，同樣的東西只問一次"""
+        c = self.c
+        if c.downloader.running:
+            if not auto:
+                QMessageBox.information(self, L(APP_NAME), L("模型下載中，下載完再清理"))
+            return
+        items = cleanup.scan(c.cfg, busy=c.llm.kind if c.llm.ok else "")
+        if auto:
+            old = sorted(str(x) for i in items if i["old"] for x in i["paths"])
+            if not old or not self.isVisible() or set(old) <= set(c.cfg["clean_seen"]):
+                return
+            c.cfg.set("clean_seen", old)
+        elif not items:
+            QMessageBox.information(self, L(APP_NAME), L("沒有用不到的檔案"))
+            return
+        d = QDialog(self)
+        d.setWindowTitle(L(APP_NAME))
+        v = QVBoxLayout(d)
+        say_lab = QLabel(L("這些檔案目前用不到，勾選的會移到資源回收筒（可以救回；清空回收筒後才會真的空出空間）。\n設定、詞庫、字幕紀錄不會動。"))
+        say_lab.setWordWrap(True)
+        v.addWidget(say_lab)
+        boxes = []
+        for i in items:
+            b = QCheckBox(f"{L(i['name'])}　{i['mb'] / 1000:.1f} GB　" + L("新版不再使用" if i["old"] else "目前設定用不到，以後要用得重新下載"), checked=i["old"])
+            v.addWidget(b)
+            boxes.append((b, i))
+        bb = QDialogButtonBox()
+        yes = bb.addButton(L("移到資源回收筒"), QDialogButtonBox.AcceptRole)
+        no = bb.addButton(L("先不要"), QDialogButtonBox.RejectRole)
+        no.setDefault(True)
+        yes.setAutoDefault(False)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        v.addWidget(bb)
+        if d.exec() != QDialog.Accepted:
+            return
+        left = cleanup.remove([i for b, i in boxes if b.isChecked()])
+        self.refresh_model()
+        if left:
+            QMessageBox.warning(self, L(APP_NAME), L(f"有 {len(left)} 個檔案沒辦法移到資源回收筒，所以沒有刪除。"))
 
     def show_diag(self):
         """一眼看出卡在哪：有沒有聲音進來、有沒有辨識到、最近的訊息"""

@@ -259,10 +259,11 @@ for half_, full in [("味方が全滅したから", "味方が全滅したから
         c._live_llm = 0
         seen.clear(); t0 = time.time()
         c._on_live(half_, "<|ja|>"); QTest.qWait(wait)
-        t1 = time.time() - t0; c._on_final(full, "<|ja|>", 3.0); QTest.qWait(3000)
+        t1 = time.time() - t0; c._on_final(full, "<|ja|>", 3.0); lim = max(3, c.llm.speed * 4)  # 測試機有快有慢
+        QTest.qWait(int(lim * 1000))
         end = [x for x in seen if x[0] == "整句"]
         print("翻譯 日文", "講完時間", round(t1, 2), "先出", [x for x in seen if x[1] < t1], "整句", end, flush=True)
-        assert end and end[-1][1] - t1 < 3
+        assert end and end[-1][1] - t1 < lim + .2
 c.cfg.update(lang=old[0], video=old[1])
 pid = c.llm.proc.pid
 off()

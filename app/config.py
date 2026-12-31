@@ -68,6 +68,7 @@ DEFAULTS = {
     "gemini_model": "gemini-3.5-flash-lite",
     "ver": 0,
     "hymt": True,            # 整句用大型語言模型翻譯（內建；還沒下載時先用 NLLB）
+    "clean_seen": [],        # 已經問過要不要清理的舊檔案
     "use_gpu": True,         # 有獨立顯示卡就用來翻譯
     "mt_speed": {},          # 這台電腦試翻一句的秒數，用來挑模型
     "mt": "auto",            # 用哪個：auto 依電腦規格 / gemma / gemma2 / hymt
