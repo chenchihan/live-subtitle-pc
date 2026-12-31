@@ -106,6 +106,7 @@ class Recognizer:
         self.hq = None                  # 韓文高精準模型（載好才有）
         self.second = None              # 顯示卡上重聽一次的模型（ear.py）
         self.auto = self.ear = None
+        self.third = None               # 中文重聽
         self.llm_ready = None           # 翻譯模型載好了沒：讓它先佔顯示記憶體
         self.level = 0.0                # 最近的音量、已辨識句數：給設定視窗顯示狀態
         self.count = 0
@@ -117,8 +118,9 @@ class Recognizer:
 
     def stop(self):
         self.running = False
-        if self.second:
-            self.second.stop()
+        for e in (self.second, self.third):
+            if e:
+                e.stop()
         with self._cv:
             self._cv.notify_all()
 
@@ -207,11 +209,16 @@ class Recognizer:
     def _load_hq(self):
         """高精準模型：在背景載入，載好之前先用 SenseVoice 出字幕"""
         from .ear import Ear
-        if Ear.wanted(self.cfg):
+        one = Ear.wanted(self.cfg)
+        if one:
             self.second = Ear(self.cfg, self.llm_ready)
             self.second.start()
-            if not self.running:
-                self.second.stop()
+        if Ear.wanted(self.cfg, "eartw"):  # 一個一個載，才知道顯示記憶體還剩多少
+            self.third = Ear(self.cfg, (lambda: self.second.ok or self.second.stopped) if one else self.llm_ready, "eartw")
+            self.third.start()
+        if not self.running:
+            self.stop()
+        if one:
             return
         if models.use_accent(self.cfg) and models.ready("accent") and not saving(self.cfg):
             try:
@@ -442,6 +449,8 @@ class Recognizer:
                     t, l = zh, "<|zh|>"
                 elif self.second and self.second.ok and wait < 6 and hq is None and useful(t):
                     t = self.second.again(seg, t)
+                if self.third and self.third.ok and wait < 6 and hq is None and useful(t):
+                    t = self.third.again(seg, t)
                 if useful(t) and (rough or not self._korean(seg)):
                     self.count += 1
                     self.on_final(t, l, len(seg) / 16000, at)

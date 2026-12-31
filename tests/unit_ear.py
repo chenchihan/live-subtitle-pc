@@ -7,7 +7,7 @@ F.write_text(f"#!{sys.executable}\n" + r'''
 import json, sys, time, http.server
 a = sys.argv; P = lambda: json.load(open(%r))
 if "--list-devices" in a: print("Available devices:"); [print("  " + x) for x in P()["dev"]]; sys.exit()
-assert a[a.index("--device") + 1] == "Vulkan0"
+assert a[a.index("--device") + 1] in ("Vulkan0", "none")
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(s, *x): pass
     def do_GET(s): s.send_response(200); s.end_headers()
@@ -23,6 +23,8 @@ from app.ear import Ear, agree
 GPU = "Vulkan0: NVIDIA GeForce GTX 1660 Ti (6144 MiB, {} MiB free)"
 say = lambda t="", sleep=0, dev=(GPU.format(3000),): S.write_text(json.dumps(dict(say=t, sleep=sleep, dev=list(dev))))
 c = Config(); c.update(lang="ko", target="zh"); say(); gpu.probe()
+os.cpu_count = lambda: 4; assert not models.use_ear_tw(c); os.cpu_count = lambda: 16; models.memory_gb = lambda: 16
+assert models.extras(c)[-2:] == ["ear", "eartw"]; xx = Config(); xx.update({**c, "lang": "ja"}); assert "eartw" not in models.extras(xx)
 assert models.use_ear(c) and "ear" in models.extras(c) and not Ear.wanted(c)          # 還沒下載
 d = models.group_dir("ear"); d.mkdir(parents=True); (d / "ok").write_text("1"); assert Ear.wanted(c)
 for k, v in (("lang", "zh"), ("target", "ko"), ("use_gpu", False), ("video", False)): x = Config(); x.update({**c, k: v}); assert not Ear.wanted(x), k
@@ -39,6 +41,12 @@ say("가자 빨리", 3); [e.again(x, "가자 빨리") for _ in range(6)]; assert
 say(dev=[GPU.format(600)]); e = up(); assert not e.ok; e.stop()                                             # 顯示記憶體不夠
 say(dev=[]); gpu.probe(); assert not models.use_ear(c)
 assert agree("ボスが来た", "ボスがきた") and not agree("보스 왔다", "ボスが来た")
+# 中文重聽：顯示記憶體夠就用顯示卡，不夠用 CPU；韓文不碰
+d = models.group_dir("eartw"); d.mkdir(parents=True); (d / "ok").write_text("1")
+for free, on in ((3000, True), (600, False)):
+    say(dev=[GPU.format(free)]); e = Ear(c, group="eartw"); e.start(); t0 = time.time()
+    while not e.ok and not e.stopped and time.time() - t0 < 8: time.sleep(.05)
+    assert e.ok and e.gpu == on; say("我每次上班都要四十分鐘"); assert e.again(x, "我每次上班到40分钟") == "我每次上班都要四十分鐘" and e.again(x, "가자 빨리") == "가자 빨리"; e.stop()
 # 選韓文時整句講中文：改用自動偵測的結果
 from types import SimpleNamespace as NS
 from app.asr import Recognizer

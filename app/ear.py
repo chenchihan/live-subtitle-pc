@@ -1,5 +1,6 @@
-"""韓文、日文聽第二次：先用 SenseVoice 聽（快、會分語言），再用顯示卡上的 Cohere Transcribe 2.0 nano 重聽一次。
-實測錯字率：韓文 11.7%→7.2%、日文 7.2%→3.9%；中文反而變差，不用。只在有獨立顯示卡、記憶體夠時啟動，有任何問題就用原本的結果。"""
+"""聽第二次：先用 SenseVoice 聽（快、會分語言），再用較準的模型重聽一次。有任何問題就用原本的結果。
+ear：韓文、日文，Cohere Transcribe 2.0 nano（錯字率 韓 11.7%→7.2%、日 7.2%→3.9%；中文反而差），只在顯示卡上跑。
+eartw：中文，Qwen3-ASR 0.6B 台灣華語版（台灣口語 7.0%→3.3%、加底噪和加快 12.6%→5.0%），顯示記憶體不夠就用 CPU。"""
 import io
 import json
 import os
@@ -18,11 +19,12 @@ import numpy as np
 from . import gpu, models
 from .config import saving
 
-_HG, _KN = re.compile("[\uac00-\ud7a3]"), re.compile("[\u3041-\u30fa]")
+_HG, _KN, _HAN = re.compile("[\uac00-\ud7a3]"), re.compile("[\u3041-\u30fa]"), re.compile("[\u4e00-\u9fff]")
+LANGS = {"ear": ("ko", "ja"), "eartw": ("zh",)}
 
 
 def lang_of(t: str):
-    return "ko" if _HG.search(t) else "ja" if _KN.search(t) else None
+    return "ko" if _HG.search(t) else "ja" if _KN.search(t) else "zh" if _HAN.search(t) else None
 
 
 def agree(a: str, b: str) -> bool:
@@ -32,17 +34,18 @@ def agree(a: str, b: str) -> bool:
 
 
 class Ear:
-    def __init__(self, cfg, after=None):
+    def __init__(self, cfg, after=None, group="ear"):
         """after：等這個函式回 True 才啟動（先讓翻譯模型佔好顯示記憶體）"""
-        self.cfg, self.after = cfg, after
+        self.cfg, self.after, self.group = cfg, after, group
+        self.gpu = False
         self.proc = self.job = None
         self.ok = False
         self.stopped = False
         self._bad = 0
 
     @staticmethod
-    def wanted(cfg) -> bool:
-        return models.use_ear(cfg) and models.ready("ear") and not saving(cfg)
+    def wanted(cfg, group="ear") -> bool:
+        return (models.use_ear if group == "ear" else models.use_ear_tw)(cfg) and models.ready(group) and not saving(cfg)
 
     def start(self):
         threading.Thread(target=self._boot, daemon=True, name="ear").start()
@@ -60,19 +63,24 @@ class Ear:
         t0 = time.time()
         while self.after and not self.after() and time.time() - t0 < 90 and not self.stopped:
             time.sleep(.5)
-        g = gpu.probe()
-        if self.stopped or not gpu.fits("ear", g):
+        g = gpu.probe() if self.cfg["use_gpu"] else None
+        if not gpu.fits(self.group, g):
+            g = None
+        if self.stopped or (g is None and self.group == "ear"):
+            self.stop()
             return
+        self.gpu = bool(g)
+        dev = ["--device", g["dev"], "-ngl", "all", "-t", "2"] if g else ["--device", "none", "--no-mmproj-offload", "-t", str(max(2, min(4, (os.cpu_count() or 4) // 3)))]
         try:
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 self.port = s.getsockname()[1]
             self.key = secrets.token_hex(16)
-            d, (m, mm) = models.group_dir("ear"), models.GROUPS["ear"][1]
+            d, (m, mm) = models.group_dir(self.group), models.GROUPS[self.group][1]
             self.proc = subprocess.Popen(
-                [str(gpu.exe()), "-m", str(d / m), "--mmproj", str(d / mm), "-t", "2", "-c", "2048", "-np", "1", "--jinja", "-cram", "0", "-lm", "none",
-                 "--device", g["dev"], "-ngl", "all", "-fit", "off", "--host", "127.0.0.1", "--port", str(self.port)],
-                env={**os.environ, "LLAMA_API_KEY": self.key, "MTMD_BACKEND_DEVICE": g["dev"]}, cwd=str(gpu.exe().parent),
+                [str(gpu.exe()), "-m", str(d / m), "--mmproj", str(d / mm), *dev, "-c", "2048" if self.group == "ear" else "1024", "-np", "1", "--jinja", "-cram", "0", "-lm", "none",
+                 "-fit", "off", "--host", "127.0.0.1", "--port", str(self.port)],
+                env={**os.environ, "LLAMA_API_KEY": self.key, **({"MTMD_BACKEND_DEVICE": g["dev"]} if g else {})}, cwd=str(gpu.exe().parent),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
             try:
@@ -83,7 +91,7 @@ class Ear:
             while time.time() - t0 < 60 and self.proc.poll() is None and not self.stopped:
                 try:
                     urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=2).close()
-                    self._ask(np.zeros(16000, dtype=np.float32), "ko", 30)  # 暖機
+                    self._ask(np.zeros(16000, dtype=np.float32), LANGS[self.group][0], 30)  # 暖機
                     self.ok = not self.stopped
                     break
                 except OSError:
@@ -113,11 +121,11 @@ class Ear:
     def again(self, x, first: str) -> str:
         """重聽一次；不確定、太慢就回原本的 first"""
         lang = lang_of(first)
-        if not self.ok or not lang or len(x) < 16000:  # 不到一秒的應聲：聽兩次也沒有比較準
+        if not self.ok or lang not in LANGS[self.group] or len(x) < 16000:  # 不到一秒的應聲：聽兩次也沒有比較準
             return first
         t0 = time.time()
         try:
-            t = self._ask(x, lang, 2.5)
+            t = self._ask(x, lang, 2.5 if self.gpu else 4)
             if not t and sum(c.isalnum() for c in first) <= 2:
                 self._bad = 0
                 return ""  # 靜音、雜音會被 SenseVoice 聽成「그.」：這個模型說沒有人講話就不顯示
@@ -125,7 +133,7 @@ class Ear:
             t = ""
         good = agree(t, first)
         # 太慢或一直對不上（顯示卡被佔住、驅動有問題）：這次開程式就不再用
-        self._bad = 0 if good and time.time() - t0 < 1.5 else self._bad + 1
+        self._bad = 0 if good and time.time() - t0 < (1.5 if self.gpu else 2.5) else self._bad + 1
         if self._bad >= 6:
             self.stop()
         return t if good else first

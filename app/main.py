@@ -1075,6 +1075,8 @@ class Panel(QWidget):
                 out.append("韓文高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
         if c.running and a and a.second and a.second.ok:
             out.append("韓日文重聽：使用中")
+        if c.running and a and a.third and a.third.ok:
+            out.append("中文重聽：使用中" + ("" if a.third.gpu else "（CPU）"))
         if c.running and a and models.use_accent(c.cfg):
             out.append("中文口音高精準：" + ("使用中" if a.hq else "未使用，先用一般模型"))
         if c.running and translating(c.cfg):

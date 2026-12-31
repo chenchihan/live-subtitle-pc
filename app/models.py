@@ -38,6 +38,8 @@ GROUPS = {
     "gemma2": ("ggml-org/gemma-4-E2B-it-GGUF", ["gemma-4-E2B-it-Q4_0.gguf"]),
     # 韓文、日文重聽一次（Apache 2.0），在顯示卡上跑，見 ear.py
     "ear": ("ggml-org/cohere-transcribe-2.0-nano-GGUF", ["cohere-transcribe-2.0-nano-Q8_0.gguf", "mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf"]),
+    # 台灣口音中文重聽一次（CC BY-SA 4.0，Maxkuo 由 Qwen3-ASR 0.6B 微調）
+    "eartw": ("Maxkuo/Qwen3-ASR-0.6B-zh-TW-llama.cpp-GGUF", ["Qwen3-ASR-0.6B-zh-TW-Q8_0.gguf", "mmproj-Qwen3-ASR-0.6B-zh-TW-Q8_0.gguf"]),
     # 10GB 以上的獨立顯示卡才跑得動，最準
     "gemmax": ("ggml-org/gemma-4-12B-it-GGUF", ["gemma-4-12B-it-Q4_0.gguf"]),
     # 輕量翻譯（Apache 2.0）：遊戲模式、記憶體少的電腦用。hymt 是舊版，新的還沒下載時先頂著
@@ -45,8 +47,8 @@ GROUPS = {
     "hymt": ("tencent/Hy-MT2-1.8B-GGUF", ["Hy-MT2-1.8B-Q4_K_M.gguf"]),
 }
 BASE = ["asr", "mt"]
-SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940, "hymt": 1080, "hymt3": 1285, "gemmax": 6700, "ear": 450, "accent": 1180, "gemma": 4380, "gemma2": 2710}
-NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準", "hymt": "輕量翻譯", "hymt3": "輕量翻譯", "gemmax": "口語翻譯", "ear": "韓日文聽寫", "accent": "中文口音", "gemma": "口語翻譯", "gemma2": "口語翻譯"}
+SIZE_MB = {"asr": 230, "mt": 630, "whisper": 375, "taigi": 1600, "qwen": 940, "hymt": 1080, "hymt3": 1285, "gemmax": 6700, "ear": 450, "eartw": 970, "accent": 1180, "gemma": 4380, "gemma2": 2710}
+NAME = {"asr": "辨識", "mt": "翻譯", "whisper": "多語言", "taigi": "台語", "qwen": "韓文高精準", "hymt": "輕量翻譯", "hymt3": "輕量翻譯", "gemmax": "口語翻譯", "ear": "韓日文聽寫", "eartw": "中文聽寫", "accent": "中文口音", "gemma": "口語翻譯", "gemma2": "口語翻譯"}
 LLM = ["gemmax", "gemma", "gemma2", "hymt3", "hymt"]  # 準確度由高到低
 HY = ("hymt3", "hymt")  # 騰訊的翻譯模型：提示寫法和 Gemma 不同
 LLM_NAME = {"gemmax": "特大模型", "hymt3": "輕量", "gemma": "大模型", "gemma2": "小模型", "hymt": "舊輕量"}
@@ -66,6 +68,11 @@ def use_ear(cfg) -> bool:
     """有獨立顯示卡（6GB 以上）：韓文、日文用較準的模型重聽"""
     g = gpu.seen()
     return bool(cfg["use_gpu"] and g and g["total"] >= 5500 and cfg["target"] == "zh" and cfg["lang"] in ("auto", "ko", "ja") and not use_qwen(cfg["lang"], cfg["ko_hq"]))
+
+
+def use_ear_tw(cfg) -> bool:
+    """聽得到中文的時候：中文用台灣口音較準的模型重聽。電腦夠力才用"""
+    return cfg["target"] == "zh" and cfg["lang"] in ("auto", "ko", "zh") and memory_gb() >= 11 and (os.cpu_count() or 4) >= 8
 
 
 def memory_gb() -> float:
@@ -149,6 +156,8 @@ def extras(cfg, source: str = ""):
         out.append("accent")
     if use_ear(cfg) and (source or cfg["source"]) != "screen":
         out.append("ear")
+    if use_ear_tw(cfg) and (source or cfg["source"]) != "screen":
+        out.append("eartw")
     return out
 
 
