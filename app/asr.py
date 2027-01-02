@@ -77,9 +77,9 @@ class Leveler:
 
 
 class Near:
-    """分辨「正在講話的人」和旁邊小聲的碎語：和最近講話的人比音量，小很多（約 1/5 以下）的就不要。
+    """分辨「正在講話的人」和旁邊小聲的碎語：和最近講話的人比音量，小很多（約 1/5 以下，實測小 24 分貝全擋、小 18 分貝擋掉一半以上、小 11 分貝以內的人照收）的就不要。
     整場都很小聲時沒有比較對象，照樣收"""
-    FAR = 0.2
+    FAR = 0.22
     IN, W = 0.2, 11  # 同一段裡面的門檻、抹平的長度（×30 毫秒）
 
     def __init__(self):
@@ -253,6 +253,8 @@ class Recognizer:
         s.accept_waveform(16000, x)
         self.auto.decode_stream(s)
         t = TAG.sub("", s.result.text).strip()
+        if not HANGUL.search(first):  # 第一次就整句是中文字
+            return t if len(_HAN.findall(t)) >= 2 and not HANGUL.search(t) and not KANA.search(t) else None, True, None
         if len(x) >= 56000:  # 3.5 秒以上：自動偵測不會把韓文當成中文（實測 0/258）
             zh = len(_HAN.findall(t)) >= 4 and not HANGUL.search(t) and not KANA.search(t)
             return t if zh else None, True, None
@@ -525,7 +527,7 @@ class Recognizer:
                     t, l = decode(np.concatenate([half, seg, half]) if self.cfg["lang"] == "ja" else seg)
                 if not useful(t) and len(seg) < 24000 and not taigi and not whisper:
                     t, l = decode(np.concatenate([half, seg, half]))  # 很短的喊話常被聽成日文或空白：補靜音再聽一次
-                zh, show, heard = self._which(seg, t) if self.cfg["lang"] == "ko" and wait < 6 and hq is None and HANGUL.search(t) else (None, True, None)
+                zh, show, heard = self._which(seg, t) if self.cfg["lang"] == "ko" and wait < 6 and hq is None and (HANGUL.search(t) or _HAN.search(t)) else (None, True, None)
                 if not show:
                     continue  # 分不出是中文還是韓文：不顯示，不要亂翻
                 if zh:

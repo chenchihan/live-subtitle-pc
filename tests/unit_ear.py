@@ -58,6 +58,7 @@ long, short = np.zeros(64000, dtype=np.float32), np.zeros(24000, dtype=np.float3
 assert rec("那应该是网络问题呀。")._which(long, "那应该 왕 络问题야.")[0] == "那应该是网络问题呀。" and rec("先去我们这边。")._which(short, "그 사 先 가 是 우리.")[0] == "先去我们这边。"
 assert rec("화장실 갔다 올게", "<|ko|>")._which(long, "장식 갔다 올게") == (None, True, None) and rec("嗯。")._which(long, "응.")[1] and rec("ボスが来た")._which(short, "보스 왔다") == (None, True, None)
 assert rec("恐怕早就到处。")._which(short, "곰팡 어 어디")[1] is False and rec("没有。")._which(np.zeros(8000, dtype=np.float32), "매유")[1]
+assert rec("好的没问题。")._which(short, "好的没问题") == ("好的没问题。", True, None)
 from app.ear import judge, alike
 for f, a, m, sec, k in (("맞아조.", "我买球球鞋。", "궁금하죠 조심해.", 1.5, ""), ("저리.", "这边。", "这边看", 1.5, "zh"), ("팬도.", "很多。", "风很多", 1.1, "zh"), ("과 끝 글장.", "我各国家。", "효과가 크게 크지 않아요.", 1.5, "ko"),
                         ("앰플과.", "GM会馆他们。", "C 앰플과 함께.", 1.5, "ko"), ("들어왔 구요.", "들어왔 구요.", "들어왔고요.", 1.1, "ko"), ("네.", "No.", "네.", 1, "ko"), ("수.", "So.", "所以", 1.5, ""),
