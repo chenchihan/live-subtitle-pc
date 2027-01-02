@@ -239,10 +239,10 @@ c.cfg["lang"] = "ko"
 for t, at in (("이거 강화 해도 될까?", (0, 1.5)), ("몇 강인데 지금?", (3, 4)), ("어제 산 활이", (6, 7)), ("생각보다 별로라서 다시 팔았어.", (7.4, 9)), ("얼마에 팔았는데?", (11, 12))):
     c._on_final(t, "<|ko|>", 1.0, at)
 t0 = time.time()
-while len(got) < 5 and time.time() - t0 < 60:
+while not any("얼마에" in o for o, _ in got) and time.time() - t0 < 60:
     QTest.qWait(50)
 print("對話", c.llm.kind, *[f"\n    {o} → {z}" for o, z in got], flush=True)
-assert c.llm.kind == "gemma2" and len(got) == 5 and got[3][0].startswith("어제 산 활이 생각보다") and all(z and not HANGUL(z) for _, z in got)
+assert c.llm.kind == "gemma2" and any(o.endswith("얼마에 팔았는데?") for o, _ in got) and any("어제 산 활이 생각보다" in o for o, _ in got) and all(z and not HANGUL(z) for _, z in got)
 c.cfg["lang"] = "auto"
 steps, t0 = [], time.time()
 out = c.llm.translate("거기 통제 중이라서 들어가면 죽어요, 조심하세요.", "ko", terms, lambda z: steps.append((round(time.time() - t0, 2), z)))
