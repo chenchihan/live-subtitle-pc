@@ -333,3 +333,18 @@ jobs:
           mkdir -p /tmp/l && cd /tmp/l
           gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
           cd $GITHUB_WORKSPACE && python tests/twasr.py ${{ matrix.m }}
+  fakeko:
+    if: inputs.what == 'fakeko'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - env: { LOCALAPPDATA: /home/runner, GH_TOKEN: "${{ github.token }}", GGML_VK_VISIBLE_DEVICES: "0", N: "16" }
+        run: |
+          pip install -q "numpy<2.3" sherpa-onnx==2.0.3 soundfile pyarrow
+          sudo apt-get update -qq; sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1 >/dev/null
+          mkdir -p /tmp/l && cd /tmp/l
+          gh release download b13718 -R ggml-org/llama.cpp -p "llama-*-bin-ubuntu-x64.tar.gz" && tar xzf *.tar.gz
+          cd $GITHUB_WORKSPACE && python tests/fakeko.py
