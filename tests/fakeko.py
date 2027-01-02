@@ -3,7 +3,7 @@ import glob, io, json, os, re, subprocess, sys, tarfile, time, urllib.request, u
 from pathlib import Path
 import numpy as np, soundfile as sf, pyarrow.parquet as pq, sherpa_onnx as so
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent)); from app import models
-from app.ear import agree
+from app.ear import agree, judge, alike
 H = "https://huggingface.co/"; P = lambda *a: print("ZK", *a, flush=True); rng = np.random.default_rng(0)
 def dl(u, p):
     if not os.path.exists(p): Path(p).parent.mkdir(parents=True, exist_ok=True); subprocess.run(["curl", "-fsSL", "-o", p, u], check=True)
@@ -35,7 +35,7 @@ def serve(g, port):
     for _ in range(200):
         try: urllib.request.urlopen(f"http://localhost:{port}/health", timeout=2); return
         except OSError: time.sleep(1)
-serve("ear", 8098); serve("eartw", 8099)
+serve("ear", 8098)
 def ask(x, port, lang=None):
     b = io.BytesIO(); sf.write(b, x, 16000, format="WAV", subtype="PCM_16"); u = uuid.uuid4().hex; F = lambda k, w: f'--{u}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{w}\r\n'.encode()
     d = (F("language", lang) if lang else b"") + F("temperature", "0") + F("response_format", "json") + f'--{u}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode() + b.getvalue() + f"\r\n--{u}--\r\n".encode()
@@ -43,25 +43,19 @@ def ask(x, port, lang=None):
     except Exception as e: return "ERR" + repr(e)[:80]
 HG, HAN, KN = re.compile("[가-힣]"), re.compile("[\u4e00-\u9fff]"), re.compile("[ぁ-んァ-ヶ]")
 def scr(s): return "ko" if HG.search(s) else "ja" if KN.search(s) else "zh" if HAN.search(s) else "en" if re.search("[A-Za-z]", s) else "-"
-halluc = collections.Counter()
 for name, C in (("中文", Z), ("韓文", K)):
     for noisy in (0, 1):
-        for sec in (.8, 1.2, 1.7, 2.5, 3.5):
-            n = fake = 0; T = collections.Counter(); ex = []
-            for x in C:
+        for sec in (.8, 1.2, 1.7, 2.5):
+            T = collections.Counter(); U = collections.Counter(); ex = []; A = []; n = 0
+            for x in C[:110]:
                 if len(x) < (sec + .5) * 16000: continue
                 i = int(rng.integers(0, len(x) - int(sec * 16000))); y = x[i:i + int(sec * 16000)]
                 if np.sqrt((y ** 2).mean()) < .01: continue
                 if noisy: y = hard(y)
-                y = np.concatenate([np.zeros(2400, "float32"), y, np.zeros(3200, "float32")]); n += 1
-                a, _ = ko(y)
-                if not HG.search(a): T["第一次就不是韓文"] += 1; continue
-                fake += 1; b, tag = au(y); q = ask(y, 8099); m = ask(y, 8098, "ko"); sb, sq = scr(b), scr(q); hz = len(HAN.findall(b))
-                T["自動=" + sb] += 1; T["Qwen=" + sq] += 1
-                T["自動中2字"] += sb == "zh" and hz >= 2; T["自動中3字"] += sb == "zh" and hz >= 3
-                T["兩個都說中"] += sb == "zh" and sq == "zh"; T["自動非韓且Qwen中"] += sb != "ko" and sq == "zh"; T["自動非韓且Qwen非韓"] += sb != "ko" and sq != "ko"
-                T["第一次就混中文"] += bool(HAN.search(a)); T["nano採用"] += agree(m, a)
-                if agree(m, a) and name == "中文": halluc[m] += 1
-                if len(ex) < 7: ex.append(f"\nZK      {a} ｜自動 {b} ｜Qwen {q} ｜nano {m}")
-            P(name, "加噪" if noisy else "乾淨", sec, f"{n}句 韓文字 {fake}", dict(T), *ex)
-P("nano 對中文編的韓文", halluc.most_common(15)); os._exit(0)
+                y = np.concatenate([np.zeros(2400, "float32"), y, np.zeros(3200, "float32")]); a, _ = ko(y)
+                if not HG.search(a): continue
+                n += 1; b, _ = au(y); m = ask(y, 8098, "ko"); k = judge(a, b, m, len(y) / 16000); T[k or "藏"] += 1; U[judge(a, b, None, len(y) / 16000) or "藏"] += 1
+                if scr(b) == "zh" and scr(m) == "ko": A.append(round(alike(a, m), 2))
+                if k != ("zh" if name == "中文" else "ko") and len(ex) < 8: ex.append(f"\nZK      {k or '藏'} {a} ｜自動 {b} ｜nano {m} {alike(a, m):.2f}")
+            P(name, "加噪" if noisy else "乾淨", sec, f"出現韓文字 {n}", "有重聽", dict(T), "沒重聽", dict(U), "像", sorted(A), *ex)
+os._exit(0)

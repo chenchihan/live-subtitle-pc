@@ -54,9 +54,14 @@ from app.asr import Recognizer
 def rec(text, lang="<|zh|>"):
     r = Recognizer(c, None, None, None)
     r.auto = NS(create_stream=lambda: NS(accept_waveform=lambda *a: None, result=NS(text=text, lang=lang)), decode_stream=lambda s: None); return r
-long, short = np.zeros(48000, dtype=np.float32), np.zeros(20000, dtype=np.float32)
-assert rec("那应该是网络问题呀。")._chinese(long, "那应该 왕 络问题야.") == "那应该是网络问题呀。" and rec("先去我们这边。")._chinese(short, "그 사 先 가 是 우리.") == "先去我们这边。"
-assert rec("那应该是网络问题呀。")._chinese(short, "나 이거 왕인데") is None and rec("화장실 갔다 올게", "<|ko|>")._chinese(long, "장식 갔다 올게") is None
-assert rec("嗯。")._chinese(long, "응.") is None and rec("ボスが来た", "<|ja|>")._chinese(long, "보스 왔다") is None and rec("好的。")._chinese(short, "계段。") == "好的。"
-r = Recognizer(c, None, None, None); assert r._chinese(long, "那应该") is None
+long, short = np.zeros(64000, dtype=np.float32), np.zeros(24000, dtype=np.float32)
+assert rec("那应该是网络问题呀。")._which(long, "那应该 왕 络问题야.")[0] == "那应该是网络问题呀。" and rec("先去我们这边。")._which(short, "그 사 先 가 是 우리.")[0] == "先去我们这边。"
+assert rec("화장실 갔다 올게", "<|ko|>")._which(long, "장식 갔다 올게") == (None, True, None) and rec("嗯。")._which(long, "응.")[1] and rec("ボスが来た")._which(short, "보스 왔다") == (None, True, None)
+assert rec("恐怕早就到处。")._which(short, "곰팡 어 어디")[1] is False and rec("没有。")._which(np.zeros(8000, dtype=np.float32), "매유")[1]
+from app.ear import judge, alike
+for f, a, m, sec, k in (("맞아조.", "我买球球鞋。", "궁금하죠 조심해.", 1.5, ""), ("저리.", "这边。", "这边看", 1.5, "zh"), ("팬도.", "很多。", "风很多", 1.1, "zh"), ("과 끝 글장.", "我各国家。", "효과가 크게 크지 않아요.", 1.5, ""),
+                        ("앰플과.", "GM会馆他们。", "C 앰플과 함께.", 1.5, "ko"), ("들어왔 구요.", "들어왔 구요.", "들어왔고요.", 1.1, "ko"), ("네.", "No.", "네.", 1, "ko"), ("수.", "So.", "所以", 1.5, ""),
+                        ("맛심 칼.", "把声开。", None, 2.1, "zh"), ("맛심 칼.", "把声开。", None, 1.5, ""), ("맛심 칼.", "把声开。", None, 1.1, "ko"), ("매差.", "没差。", None, 1.1, "zh")):
+    assert judge(f, a, m, sec) == k, (f, a, m, judge(f, a, m, sec), alike(f, m or ""))
+e = Ear(c); e.ok = True; e._ask = lambda *a: "안녕하세요."; assert e.again(x, "안내문 눈에") == "안내문 눈에" and e.again(x, "안녕하세여") == "안녕하세요."
 print("OK 重聽"); os._exit(0)

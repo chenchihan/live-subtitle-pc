@@ -4,7 +4,7 @@
 import re
 import time
 
-from . import kspace
+from . import kspace, phrases
 
 # 韓文還沒說完：連接語尾、修飾語尾、助詞、冠形詞、接續副詞
 _KO_OPEN = {"EC", "ETM", "JKS", "JKO", "JKG", "JKC", "JX", "JC", "JKB", "MM", "MAJ", "XPN"}
@@ -32,6 +32,17 @@ def unfinished(text: str, lang: str) -> bool:
     return False
 
 
+_ACK = re.compile(r"(?:네|넵|넹|예|응|어|음|아|오|와|야|헐|그래|오케이|ㅇㅋ|맞아|はい|うん|ええ|へえ|そう)+(?:요)?")
+
+
+def scrap(text: str, lang: str) -> bool:
+    """只講了一兩個詞（「그 저기」「我那個」），單獨翻幾乎都會猜錯；應聲和常用短句不算"""
+    t = re.sub(r"[\W_]+", "", text)
+    if not t or lang not in ("ko", "ja") or _ASK.search(text) or _ACK.fullmatch(t) or phrases.whole(text, lang):
+        return False
+    return len(t) <= (4 if lang == "ko" else 5)
+
+
 class Flow:
     """前文與半句。只有翻譯執行緒會用到，不需要鎖"""
 
@@ -43,6 +54,7 @@ class Flow:
         self.head = ""       # 上一段還沒說完的原文
         self.lang = ""
         self.parts = 0
+        self.near = 0.9      # 下一段隔幾秒以內才接
         self.key = None
 
     def join(self, text: str, lang: str, gap: float, key=None):
@@ -51,7 +63,7 @@ class Flow:
             past = self.past if key == self.key else []
             self.clear()
             self.key, self.past, self.lang = key, past, lang
-        if not self.head or gap is None or gap > 0.9 or self.parts >= 3 or len(self.head) + len(text) > MAX.get(lang, 0):
+        if not self.head or gap is None or gap > self.near or self.parts >= 3 or len(self.head) + len(text) > MAX.get(lang, 0):
             self.parts = 1
             return text, False
         self.parts += 1
@@ -59,7 +71,8 @@ class Flow:
 
     def done(self, text: str, lang: str, out: str, joined: bool):
         """翻完一句：記進前文；還沒說完就留著等下一段"""
-        self.head = text if unfinished(text, lang) else ""
+        half, bit = unfinished(text, lang), scrap(text, lang)
+        self.head, self.near = (text, 0.9 if half else 0.6) if half or bit else ("", 0.9)
         if joined and self.past:
             self.past.pop()
         if out:

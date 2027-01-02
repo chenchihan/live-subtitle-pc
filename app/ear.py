@@ -1,6 +1,8 @@
 """聽第二次：先用 SenseVoice 聽（快、會分語言），再用較準的模型重聽一次。有任何問題就用原本的結果。
 ear：韓文、日文，Cohere Transcribe 2.0 nano（錯字率 韓 11.7%→7.2%、日 7.2%→3.9%；中文反而差），只在顯示卡上跑。
 eartw：中文，Qwen3-ASR 0.6B 台灣華語版（台灣口語 7.0%→3.3%、加底噪和加快 12.6%→5.0%），顯示記憶體不夠就用 CPU。"""
+import unicodedata
+from difflib import SequenceMatcher
 import io
 import json
 import os
@@ -33,6 +35,32 @@ def agree(a: str, b: str) -> bool:
     return bool(n) and lang_of(a) == lang_of(b) and n <= 2 * k + 3 and k <= 2 * n + 3
 
 
+# 聽不清楚時這個模型愛編的句子：第一次聽到的不像，就不採用
+STOCK = re.compile(r"안녕하세요|아멘|감사합니다|시청해|구독|[《》]")
+
+
+def alike(a: str, b: str) -> float:
+    """兩段韓文的發音有多像（拆成子音母音比）：a 有多少比例出現在 b 裡"""
+    x, y = (unicodedata.normalize("NFD", "".join(c for c in t if c.isalnum())) for t in (a, b))
+    return sum(m.size for m in SequenceMatcher(None, x, y, autojunk=False).get_matching_blocks()) / max(1, len(x))
+
+
+def judge(first: str, auto: str, nano, sec: float) -> str:
+    """選韓文時的短句，到底是韓文（ko）、中文（zh）還是聽不清楚（""，不顯示）。
+    first：固定當韓文聽到的；auto：自動偵測聽到的；nano：重聽的結果，沒有重聽是 None。
+    實測：中文短句被寫成假韓文時，自動偵測九成聽得出是中文；但吵的時候真的韓文短句也有兩到五成會被它當成中文，
+    所以要看重聽的結果：真的韓文兩次發音會很像，假韓文每次都不一樣"""
+    if _HG.search(auto) or len(_HAN.findall(auto)) < 2 or _KN.search(auto):
+        return "ko" if not nano or _HG.search(nano) or not _HAN.search(nano) else ""
+    if nano:
+        if len(_HAN.findall(nano)) > len(_HG.findall(nano)):
+            return "zh"
+        return "ko" if alike(first, nano) >= 0.6 and not _HAN.search(first) else ""
+    if _HAN.search(first) or sec >= 2:
+        return "zh"
+    return "" if sec >= 1.4 else "ko"
+
+
 class Ear:
     def __init__(self, cfg, after=None, group="ear", llm_gpu=None):
         """after：等這個函式回 True 才啟動（先讓翻譯模型佔好顯示記憶體）。
@@ -43,6 +71,7 @@ class Ear:
         self.ok = False
         self.stopped = False
         self._bad = 0
+        self._late = False
 
     @staticmethod
     def wanted(cfg, group="ear") -> bool:
@@ -123,22 +152,36 @@ class Ear:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
             return json.load(r)["text"].strip()
 
-    def again(self, x, first: str) -> str:
-        """重聽一次；不確定、太慢就回原本的 first"""
-        lang = lang_of(first)
-        if not self.ok or lang not in LANGS[self.group] or len(x) < 16000:  # 不到一秒的應聲：聽兩次也沒有比較準
-            return first
+    def hear(self, x, lang):
+        """重聽一次的原始結果；不能用、失敗回 None"""
+        if not self.ok or lang not in LANGS[self.group]:
+            return None
         t0 = time.time()
         try:
             t = self._ask(x, lang, 2.5 if self.gpu else 4)
-            if not t and sum(c.isalnum() for c in first) <= 2:
-                self._bad = 0
-                return ""  # 靜音、雜音會被 SenseVoice 聽成「그.」：這個模型說沒有人講話就不顯示
+            self._late = time.time() - t0 >= (1.5 if self.gpu else 2.5)
+            return t
         except Exception:
-            t = ""
-        good = agree(t, first)
+            self._note(False)
+            return None
+
+    def _note(self, good):
         # 太慢或一直對不上（顯示卡被佔住、驅動有問題）：這次開程式就不再用
-        self._bad = 0 if good and time.time() - t0 < (1.5 if self.gpu else 2.5) else self._bad + 1
+        self._bad = 0 if good and not self._late else self._bad + 1
         if self._bad >= 6:
             self.stop()
+
+    def again(self, x, first: str, heard=None) -> str:
+        """重聽一次；不確定、太慢就回原本的 first。heard：已經聽過就直接給"""
+        lang = lang_of(first)
+        if len(x) < 16000:  # 不到一秒的應聲：聽兩次也沒有比較準
+            return first
+        t = self.hear(x, lang) if heard is None else heard
+        if t is None:
+            return first
+        if not t and sum(c.isalnum() for c in first) <= 2:
+            self._bad = 0
+            return ""  # 靜音、雜音會被 SenseVoice 聽成「그.」：這個模型說沒有人講話就不顯示
+        good = agree(t, first) and not (STOCK.search(t) and not STOCK.search(first) and alike(first, t) < 0.5)
+        self._note(good)
         return t if good else first

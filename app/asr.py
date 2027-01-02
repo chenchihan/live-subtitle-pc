@@ -239,18 +239,22 @@ class Recognizer:
         else:
             self.auto = r
 
-    def _chinese(self, x, first: str):
-        """選「韓文」時有人整句講中文：固定當韓文聽會中韓混雜（「那应该 왕 络问题야」），用自動偵測重聽。
-        2 秒以上的韓文，自動偵測沒有誤判成中文過（實測 332 句）；更短的要第一次就聽到中文字才算"""
-        han = len(_HAN.findall(first))
-        if self.auto is None or (len(x) < 32000 and not han):
-            return None
+    def _which(self, x, first: str):
+        """選「韓文」時有人講中文：固定當韓文聽會變成假韓文或中韓混雜（「那应该 왕 络问题야」），用自動偵測和重聽確認。
+        回傳（中文 或 None, 要不要顯示, 重聽的結果）"""
+        from .ear import judge
+        if self.auto is None or len(x) < 12800 and not _HAN.search(first):
+            return None, True, None
         s = self.auto.create_stream()
         s.accept_waveform(16000, x)
         self.auto.decode_stream(s)
         t = TAG.sub("", s.result.text).strip()
-        ok = len(_HAN.findall(t)) >= (2 if han else 4) and not HANGUL.search(t) and not KANA.search(t) and "zh" in getattr(s.result, "lang", "zh")
-        return t if ok else None
+        if len(x) >= 56000:  # 3.5 秒以上：自動偵測不會把韓文當成中文（實測 0/258）
+            zh = len(_HAN.findall(t)) >= 4 and not HANGUL.search(t) and not KANA.search(t)
+            return t if zh else None, True, None
+        heard = self.second.hear(x, "ko") if self.second and self.second.ok and len(x) >= 16000 else None
+        k = judge(first, t, heard, len(x) / 16000)
+        return (t, True, None) if k == "zh" else (None, k == "ko", heard)
 
     def _korean(self, x) -> bool:
         if self.ear is None or len(x) > 16000 * 3:
@@ -517,11 +521,13 @@ class Recognizer:
                     t, l = decode(np.concatenate([half, seg, half]) if self.cfg["lang"] == "ja" else seg)
                 if not useful(t) and len(seg) < 24000 and not taigi and not whisper:
                     t, l = decode(np.concatenate([half, seg, half]))  # 很短的喊話常被聽成日文或空白：補靜音再聽一次
-                zh = self._chinese(seg, t) if self.cfg["lang"] == "ko" and wait < 6 and t else None
+                zh, show, heard = self._which(seg, t) if self.cfg["lang"] == "ko" and wait < 6 and hq is None and HANGUL.search(t) else (None, True, None)
+                if not show:
+                    continue  # 分不出是中文還是韓文：不顯示，不要亂翻
                 if zh:
                     t, l = zh, "<|zh|>"
                 elif self.second and self.second.ok and wait < 6 and hq is None and useful(t):
-                    t = self.second.again(seg, t)
+                    t = self.second.again(seg, t, heard)
                 if self.third and self.third.ok and wait < 6 and hq is None and useful(t):
                     t = self.third.again(seg, t)
                 if useful(t) and (rough or not self._korean(seg)):
