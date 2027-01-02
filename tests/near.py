@@ -29,19 +29,18 @@ def scene(how, db):
     """how：接在後面／插在中間／重疊／輪流"""
     p, ma, mb = [], "", ""; g = 10 ** (db / 20)
     for i in range(12):
-        _, t, x = A[i % len(A)]; _, u, y = B[i]; y = y[:16000 * 3] if how != "輪流" else y
-        gap = np.zeros(int(16000 * rng.uniform(.5, .9)), "float32"); ma += n(t); mb += n(u) if how == "輪流" else ""
-        if how in ("接在後面", "輪流"): p += [x, gap[:3200] if how == "接在後面" else gap, y * g, gap]
+        _, t, x = A[i % len(A)]; _, u, y = B[i]; y = y[:16000 * 3] if "輪流" not in how else y
+        gap = np.zeros(int(16000 * rng.uniform(.5, .9)), "float32"); ma += n(t); mb += n(u) if "輪流" in how else ""
+        if how in ("接在後面", "輪流", "緊接輪流"): p += [x, gap[:3200] if how != "輪流" else gap, y * g, gap]
         elif how == "重疊": x = x.copy(); k = min(len(x), len(y)); x[:k] += y[:k] * g; p += [x, gap]
         elif how == "先碎語": p += [y * g, gap, x, gap]
         else: p += [x, gap]
     return (np.concatenate(p + [np.zeros(24000, "float32")]) + rng.normal(0, .0003, sum(map(len, p)) + 24000)).astype("float32"), ma, mb
 def score(o, ref):
     h = n("".join(o)); m = sum(b.size for b in difflib.SequenceMatcher(None, ref, h, autojunk=False).get_matching_blocks() if b.size > 1); return f"對 {100 * m / len(ref):.0f}% 多出 {100 * (len(h) - m) / len(ref):.0f}% {len(o)}句"
-for how, dbs in (("只有主要", (0,)), ("接在後面", (-24, -18, -14, -10)), ("先碎語", (-18,)), ("重疊", (-18, -12)), ("輪流", (-4, -8, -11))):
+for how, dbs in (("只有主要", (0,)), ("接在後面", (-24, -18, -15)), ("緊接輪流", (-4, -8, -11)), ("輪流", (-11,))):
     for db in dbs:
         y, a, b = scene(how, db)
-        for nr in (False, True):
-            o = run(y, nr); P(how, db, "新" if nr else "舊", score(o, a) if how != "輪流" else ("主 " + score(o, a) + "；另一人 " + score(o, b) + "；合計字數 %.0f%%" % (100 * len(n("".join(o))) / len(a + b))))
-y, a, _ = scene("只有主要", 0); P("整場很小聲", score(run(y * .03, True), a)); k = len(y) // 2; z = y.copy(); z[k:] *= .05; P("中途整個變小聲", score(run(z, False), a), "→", score(run(z, True), a))
+        for IN, W in ((0, 7), (.16, 7), (.2, 11), (.25, 11), (.2, 15), (.25, 15)):
+            asr.Near.IN, asr.Near.W = IN, W; o = run(y, IN > 0); P(how, db, IN, W, score(o, a) if "輪流" not in how else "合計字數 %.0f%%；另一人 %s" % (100 * len(n("".join(o))) / len(a + b), score(o, b)))
 os._exit(0)

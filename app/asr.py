@@ -80,18 +80,18 @@ class Near:
     """分辨「正在講話的人」和旁邊小聲的碎語：和最近講話的人比音量，小很多（約 1/5 以下）的就不要。
     整場都很小聲時沒有比較對象，照樣收"""
     FAR = 0.2
+    IN, W = 0.16, 7  # 同一段裡面的門檻、抹平的長度（×30 毫秒）
 
     def __init__(self):
         self.past = deque()  # [(時間, 音量)] 最近 15 秒收下的話
 
-    @staticmethod
-    def frames(x):
+    def frames(self, x):
         """每 30 毫秒的音量，前後抹平約 0.2 秒，音節之間的空隙才不會算成小聲"""
         n = len(x) // 480
         if n < 1:
             return np.zeros(0)
         e = (x[:n * 480].reshape(n, 480) ** 2).mean(1)
-        return np.sqrt(np.convolve(e, np.ones(7) / 7, "same")) if n >= 7 else np.sqrt(np.full(n, e.mean()))
+        return np.sqrt(np.convolve(e, np.ones(self.W) / self.W, "same")) if n >= self.W else np.sqrt(np.full(n, e.mean()))
 
     def ref(self, now) -> float:
         while self.past and now - self.past[0][0] > 15:
@@ -108,7 +108,7 @@ class Near:
         if top < ref * self.FAR:
             return None, top
         # 同一段裡面：連續 0.45 秒以上都遠比主要的聲音小，是話和話中間夾到的碎語，消掉
-        low = f < max(top, min(ref, top * 2)) * self.FAR * 0.8
+        low = f < max(top, min(ref, top * 2)) * self.IN
         y, i = None, 0
         while i < len(low):
             j = i
