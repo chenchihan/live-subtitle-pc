@@ -83,7 +83,7 @@ class Near:
     IN, W = 0.2, 11  # 同一段裡面的門檻、抹平的長度（×30 毫秒）
 
     def __init__(self):
-        self.past = deque()  # [(時間, 音量)] 最近 15 秒收下的話
+        self.past = deque()  # [(時間, 音量)] 最近 8 秒收下的話：大聲的人停了一陣子，就換成聽小聲的人
 
     def frames(self, x):
         """每 30 毫秒的音量，前後抹平約 0.3 秒，音節之間的空隙才不會算成小聲"""
@@ -94,7 +94,7 @@ class Near:
         return np.sqrt(np.convolve(e, np.ones(self.W) / self.W, "same")) if n >= self.W else np.sqrt(np.full(n, e.mean()))
 
     def ref(self, now) -> float:
-        while self.past and now - self.past[0][0] > 15:
+        while self.past and now - self.past[0][0] > 8:
             self.past.popleft()
         past = [v for _, v in list(self.past)]
         return float(np.percentile(past, 80)) if past else 0.0  # 用偏大聲的那邊：漏掉的碎語混進來也不會把標準拉低
