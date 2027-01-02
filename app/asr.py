@@ -83,7 +83,7 @@ class Near:
     IN, W = 0.2, 11  # 同一段裡面的門檻、抹平的長度（×30 毫秒）
 
     def __init__(self):
-        self.past = deque()  # [(時間, 音量)] 最近 8 秒收下的話：大聲的人停了一陣子，就換成聽小聲的人
+        self.past = deque(maxlen=40)  # [(結束時間, 音量)] 最近確定是講話的幾段
 
     def frames(self, x):
         """每 30 毫秒的音量，前後抹平約 0.3 秒，音節之間的空隙才不會算成小聲"""
@@ -94,10 +94,12 @@ class Near:
         return np.sqrt(np.convolve(e, np.ones(self.W) / self.W, "same")) if n >= self.W else np.sqrt(np.full(n, e.mean()))
 
     def ref(self, now) -> float:
-        while self.past and now - self.past[0][0] > 8:
-            self.past.popleft()
-        past = [v for _, v in list(self.past)]
-        return float(np.percentile(past, 80)) if past else 0.0  # 用偏大聲的那邊：漏掉的碎語混進來也不會把標準拉低
+        """now：這段話開始的時間。大聲的人已經停了 5 秒以上，就沒有比較對象（換小聲的人講了）"""
+        past = [(t, v) for t, v in list(self.past) if now - t < 15]
+        if not past:
+            return 0.0
+        top = float(np.percentile([v for _, v in past], 80))  # 用偏大聲的那邊：漏掉的碎語混進來也不會把標準拉低
+        return top if now - max(t for t, v in past if v >= top * 0.5) < 5 else 0.0
 
     def loud(self, raw) -> float:
         f = self.frames(raw)
@@ -375,6 +377,7 @@ class Recognizer:
 
         level = Leveler()
         near = self._near = Near() if self.cfg.get("near", True) and not taigi else None
+        idle = 0.0  # 完全沒有聲音資料的時間（只聽單一程式時，沒人講話就沒有資料）
         rawh = np.zeros(0, dtype=np.float32)  # 沒放大的聲音，和 hist 一一對應，用來比大小聲
         hist, base, last_end = np.zeros(0, dtype=np.float32), 0, 0  # 最近的聲音，切句時前後多留一點
         buf = np.zeros(0, dtype=np.float32)
@@ -387,12 +390,13 @@ class Recognizer:
                 raw = self.q.get(timeout=0.2)
                 self.level = max(float(np.abs(raw).max()) if len(raw) else 0.0, self.level * 0.8)
                 if near:
-                    level.floor = near.ref((base + len(hist)) / 16000) * near.FAR * 0.7
+                    level.floor = near.ref((base + len(hist)) / 16000 + idle) * near.FAR * 0.7
                 chunk = level(raw)
                 last_audio = time.time()
             except queue.Empty:
                 # 對方講完就完全沒有聲音資料（只聽單一程式時常見）：補靜音，最後一句才會結束
                 if self.paused or not 0.5 < time.time() - last_audio < 2.5:
+                    idle += 0.2
                     continue
                 raw = chunk = np.zeros(3200, dtype=np.float32)
                 self.level = 0.0
@@ -420,9 +424,8 @@ class Recognizer:
                 if not taigi and a >= base:
                     seg = hist[b - base:e - base + 3200].copy()
                     if near:
-                        now_s = (base + len(hist)) / 16000
-                        seg, lv = near(rawh[b - base:e - base + 3200], seg, now_s, rawh[a - base:a - base + n_seg])
-                        loud = (now_s, lv)
+                        seg, lv = near(rawh[b - base:e - base + 3200], seg, a / 16000 + idle, rawh[a - base:a - base + n_seg])
+                        loud = ((a + n_seg) / 16000 + idle, lv)
                         if seg is None:  # 旁邊小聲的碎語：不辨識、不翻譯
                             finished = True
                             continue
@@ -448,7 +451,7 @@ class Recognizer:
                         and not self._segs and not self._busy:  # 整句優先，忙的時候先不做即時字幕
                     last_partial = now
                     t, l = decode(live)
-                    if near and len(rawh) and near.loud(rawh[-len(live):]) < near.ref((base + len(hist)) / 16000) * near.FAR:
+                    if near and len(rawh) and near.loud(rawh[-len(live):]) < near.ref((base + len(hist) - len(live)) / 16000 + idle) * near.FAR:
                         continue
                     if useful(t) and sum(2 if ord(ch) > 0x2e80 else 1 for ch in t if ch.isalnum()) >= 8:  # 太短的半句（The.／うちの？）翻不出意思
                         self.on_live(t, l)

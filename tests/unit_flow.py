@@ -64,5 +64,5 @@ N = Near(); w = lambda s, g: (np.sin(np.arange(int(s * 16000)) * .1) * g).astype
 y, lv = N(w(2, .01), w(2, .1), 1); assert y is not None and N.ref(1) == 0      # 沒人在講話：小聲也收
 N.add(1, N(w(2, .1), w(2, .1), 1)[1]); assert N(w(1, .01), w(1, .1), 2)[0] is None and N(w(1, .03), w(1, .1), 2)[0] is not None
 mix = np.concatenate([w(1, .1), w(1, .008), w(1, .1)]); y, _ = N(mix, mix, 3); assert abs(y[20000:28000]).max() == 0 and (y[:16000] == mix[:16000]).all() and (y[32000:] == mix[32000:]).all()
-assert N(w(1, .01), w(1, .1), 10)[0] is not None                                # 8 秒沒有大聲的人：小聲的照收
+assert N(w(1, .01), w(1, .1), 7)[0] is not None                                # 5 秒沒有大聲的人：小聲的照收
 print("OK 前文與半句"); os._exit(0)
