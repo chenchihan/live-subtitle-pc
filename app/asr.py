@@ -99,12 +99,16 @@ class Near:
         past = [v for _, v in list(self.past)]
         return float(np.median(past)) if past else 0.0
 
-    def __call__(self, raw, x, now):
-        """raw：原本的聲音；x：放大過、要拿去辨識的（同樣長）。回傳（處理好的 x 或 None＝整段都是碎語, 音量）"""
+    def loud(self, raw) -> float:
+        f = self.frames(raw)
+        return float(np.percentile(f, 75)) if len(f) else 0.0  # 用 75%：前一個人的尾音沾到一點也不會被當成大聲
+
+    def __call__(self, raw, x, now, core=None):
+        """raw：原本的聲音；x：放大過、要拿去辨識的（同樣長）。core：不含前後多留的部分。回傳（處理好的 x 或 None＝整段都是碎語, 音量）"""
         f = self.frames(raw)
         if not len(f):
             return x, 0.0
-        top, ref = float(np.percentile(f, 90)), self.ref(now)
+        top, ref = self.loud(raw if core is None or len(core) < 480 else core), self.ref(now)
         if top < ref * self.FAR:
             return None, top
         # 同一段裡面：連續 0.45 秒以上都遠比主要的聲音小，是話和話中間夾到的碎語，消掉
@@ -415,7 +419,7 @@ class Recognizer:
                     seg = hist[b - base:e - base + 3200].copy()
                     if near:
                         now_s = (base + len(hist)) / 16000
-                        seg, lv = near(rawh[b - base:e - base + 3200], seg, now_s)
+                        seg, lv = near(rawh[b - base:e - base + 3200], seg, now_s, rawh[a - base:a - base + n_seg])
                         loud = (now_s, lv)
                         if seg is None:  # 旁邊小聲的碎語：不辨識、不翻譯
                             finished = True
@@ -442,7 +446,7 @@ class Recognizer:
                         and not self._segs and not self._busy:  # 整句優先，忙的時候先不做即時字幕
                     last_partial = now
                     t, l = decode(live)
-                    if near and len(rawh) and float(np.percentile(near.frames(rawh[-len(live):]), 90)) < near.ref((base + len(hist)) / 16000) * near.FAR:
+                    if near and len(rawh) and near.loud(rawh[-len(live):]) < near.ref((base + len(hist)) / 16000) * near.FAR:
                         continue
                     if useful(t) and sum(2 if ord(ch) > 0x2e80 else 1 for ch in t if ch.isalnum()) >= 8:  # 太短的半句（The.／うちの？）翻不出意思
                         self.on_live(t, l)
