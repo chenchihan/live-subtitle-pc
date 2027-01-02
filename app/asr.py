@@ -60,7 +60,6 @@ class Leveler:
     def __init__(self):
         self.lv = 0.1
         self.g = 1.0
-        self.floor = 0.0  # 剛剛講話的人的音量 × 0.2：比這個還小聲的碎語不跟著放大
 
     def __call__(self, x):
         rms = float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
@@ -68,7 +67,7 @@ class Leveler:
         if rms > self.lv:
             self.lv += (rms - self.lv) * 0.8
         else:
-            self.lv += (max(rms, 0.004, self.floor) - self.lv) * 0.2
+            self.lv += (max(rms, 0.004) - self.lv) * 0.2
         g = min(10.0, max(1.0, 0.06 / max(self.lv, 1e-4)))
         g0, self.g = self.g, g
         if g0 < 1.01 and g < 1.01:
@@ -391,8 +390,6 @@ class Recognizer:
             try:
                 raw = self.q.get(timeout=0.2)
                 self.level = max(float(np.abs(raw).max()) if len(raw) else 0.0, self.level * 0.8)
-                if near:
-                    level.floor = near.ref((base + len(hist)) / 16000 + idle) * near.FAR * 0.7
                 chunk = level(raw)
                 last_audio = time.time()
             except queue.Empty:
