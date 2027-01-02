@@ -93,6 +93,9 @@ class LlmTranslator:
         self.gpu = None      # 正在用的顯示卡
         self.slow = set()    # 這次開程式後跑不動的（模型/顯示卡）
         self._late = 0
+        self._patient = False  # 這次多等一下（第一次逾時後重試）
+        self._died = 0       # 翻譯引擎自己當掉幾次
+        self._idle = 0.0     # 從什麼時候開始沒得用
         self._gen = 0        # 每次停止 +1：舊的啟動流程看到不同就自行收掉
         self._booting = -1   # 正在啟動的是第幾次
         self._lock = threading.Lock()
@@ -100,12 +103,54 @@ class LlmTranslator:
     def wanted(self) -> bool:
         return bool(self.cfg.get("hymt", True)) and any(models.ready(k) for k in models.LLM)
 
+    def usable(self) -> bool:
+        """有大模型可以用（可能還在載入）：這時候寧可等它，不要拿很差的翻譯頂替。載入超過 90 秒就先不等"""
+        return self.ok or (self.wanted() and not self.failed and not (self._idle and time.time() - self._idle > 90))
+
+    def settle(self, alive=lambda: True) -> bool:
+        """載入中或換模型中：等到能用為止"""
+        if not self.ok and not self._idle:
+            self._idle = time.time()
+        while alive() and not self.ok and self.usable():
+            time.sleep(0.05)
+        if self.ok:
+            self._idle = 0.0
+        return self.ok
+
+    def sure(self, work, alive=lambda: True):
+        """一定要翻出來：第一次沒成功就多等一下再試一次。work：真正去翻的函式"""
+        if not self.settle(alive):
+            return None
+        out = work()
+        if out is None and alive():
+            self._revive()
+            if self.settle(alive):
+                self._patient = True
+                try:
+                    out = work()
+                finally:
+                    self._patient = False
+        return out
+
+    def _revive(self):
+        """翻譯引擎當掉了（顯示卡驅動重設之類）：重新啟動，最多 3 次"""
+        p = self.proc
+        if p is None or p.poll() is None:
+            return
+        self._died += 1
+        self.stop()
+        if self._died > 3:
+            self.failed = True
+            self.on_notice("翻譯引擎一直自己關掉，改用一般翻譯")
+        else:
+            self.ensure()
+
     def _plans(self, g):
         ps = models.llm_plans(self.cfg, saving(self.cfg), g)
         return sorted(ps, key=lambda p: models._tag(*p) in self.slow)
 
     def ensure(self):
-        """需要時在背景啟動；載好之前先用 NLLB"""
+        """需要時在背景啟動"""
         if self.ok and self.proc:
             ps = self._plans(gpu.seen())
             better = ps and (not self.gpu or models.LLM.index(ps[0][0]) < models.LLM.index(self.kind))  # 已經在顯示卡上：只往更好的換
@@ -285,11 +330,11 @@ class LlmTranslator:
         return out if self.kind in models.HY else talk.tidy(out, src)
 
     def _limit(self) -> float:
-        """最多等幾秒：平常 0.5 秒的電腦等到 4 秒就是顯示卡被遊戲佔住了，先用別的翻，不要讓後面整排卡住"""
-        return min(8.0, max(4.0, self.speed * 8))
+        """最多等幾秒：平常 0.5 秒的電腦等到 4 秒就是顯示卡被遊戲佔住了，先放棄再試一次，第二次等久一點"""
+        return 15.0 if self._patient else min(8.0, max(4.0, self.speed * 8))
 
     def behind(self, waiting: int) -> bool:
-        """後面排了幾句才改用快但較差的翻譯：翻得快的電腦可以多等幾句，自己追得上"""
+        """後面排了幾句才把幾句合成一次翻：翻得快的電腦自己追得上，不用合"""
         return waiting > max(2, min(8, int(4 / max(self.speed, .3))))
 
     def _pace(self, sec):

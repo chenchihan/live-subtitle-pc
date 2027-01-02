@@ -27,6 +27,8 @@ class LLM:
     ok = True
     def translate(self, text, lang, terms=(), on=None, past=()): seen.append((text, list(past))); return "譯" + str(len(seen))
     def stop(self): pass
+    def usable(self): return True
+    def sure(self, work, alive=None): return work()
     def behind(self, n): return n > 2
 c.llm = LLM(); c.cfg["lang"] = "ko"; c.b.final.connect(lambda o, z, w: got.append((o, z)))
 for a in (("어제 산 활이", (0, 1)), ("생각보다 별로라서 다시 팔았어", (1.3, 3)), ("그래서 얼마 받았는데?", (6, 7))): c._on_final(a[0], "ko", 1.0, a[1])
@@ -40,4 +42,23 @@ assert numfix.lost("30분 씻으러", "先去洗半小時") == [] and numfix.los
 f = c._filler; c._asked = False
 assert f("응.", "嗯") and f("", "嗯。") and f("아.", "啊") and not f("네.", "嗯") and not f("이거 돼?", "這個可以嗎？") and not f("응.", "嗯") and f("응.", "嗯")
 x = L.LlmTranslator(c.cfg, print); x.speed = .5; assert x._limit() == 4 and not x.behind(8) and x.behind(9); x.speed = 1.9; assert x.behind(3) and x._limit() == 8
+# 塞車：後面幾句併成一次翻，不換成差的翻譯；有大模型時不會用到 NLLB
+got.clear(); seen.clear(); c._nllb = lambda *a: 1 / 0
+c.tr_ready.clear(); c.tq.put(("live",)); [c._on_final(t, "ko", 1.0, (20 + 5 * i, 21 + 5 * i)) for i, t in enumerate(("오늘은 여기까지 하자", "내일 아침에 다시 보자", "마을에서 만나", "물약 좀 사 와", "너 지금 어디야?"))]; c.tr_ready.set(); t0 = time.time()
+while c.tq.qsize() or time.time() - t0 < 1: app.processEvents(); time.sleep(.01)
+print([a for a, _ in seen]); assert seen[0][0].startswith("오늘은 여기까지 하자. 내일 아침에") and len(seen) < 5 and "어디야" in seen[-1][0] and len(got) == len(seen)
+# 失敗一次會再試；載入中會等；沒有大模型就直接說沒有
+x = L.LlmTranslator(c.cfg, print); x.ok = True; n = []
+assert x.sure(lambda: n.append(x._limit()) or (None if len(n) < 2 else "好")) == "好" and n == [4, 15] and x._limit() == 4
+assert x.sure(lambda: n.append(1) or "") == "" and len(n) == 3
+x.wanted = lambda: True; x.ok = False; import threading; threading.Timer(.3, lambda: setattr(x, "ok", True)).start(); assert x.sure(lambda: "等到了") == "等到了"
+x.ok = False; x._idle = time.time() - 91; assert not x.usable() and x.sure(lambda: 1 / 0) is None; x._idle = 0; x.failed = True; assert not x.usable()
+# 旁邊小聲的碎語
+import numpy as np
+from app.asr import Near
+N = Near(); w = lambda s, g: (np.sin(np.arange(int(s * 16000)) * .1) * g).astype("float32")
+y, lv = N(w(2, .01), w(2, .1), 1); assert y is not None and N.ref(1) == 0      # 沒人在講話：小聲也收
+N.add(1, N(w(2, .1), w(2, .1), 1)[1]); assert N(w(1, .01), w(1, .1), 2)[0] is None and N(w(1, .03), w(1, .1), 2)[0] is not None
+mix = np.concatenate([w(1, .1), w(1, .008), w(1, .1)]); y, _ = N(mix, mix, 3); assert abs(y[20000:28000]).max() == 0 and (y[:16000] == mix[:16000]).all() and (y[32000:] == mix[32000:]).all()
+assert N(w(1, .01), w(1, .1), 20)[0] is not None                                # 15 秒沒有大聲的人：小聲的照收
 print("OK 前文與半句"); os._exit(0)

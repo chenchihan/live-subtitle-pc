@@ -72,6 +72,7 @@ DEFAULTS = {
     "use_gpu": True,         # 有獨立顯示卡就用來翻譯
     "mt_speed": {},          # 這台電腦試翻一句的秒數，用來挑模型
     "mt": "auto",            # 用哪個：auto 依電腦規格 / gemmax / gemma / gemma2 / hymt3
+    "near": True,            # 略過旁邊小聲的碎語
     "split_spk": True,       # 依說話的人拆句
     "ko_hq": False,          # 韓文整句用 Qwen3-ASR（較準、較吃 CPU）
     "zh_hq": True,           # 翻成韓文時，中文整句用 FireRedASR2（各地口音較準）

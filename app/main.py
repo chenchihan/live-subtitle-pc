@@ -302,6 +302,31 @@ class Controller:
 
     _asked = False
 
+    def _alive_now(self):
+        gen = self._gen
+        return lambda: self._gen == gen
+
+    def _more(self, text, tag, dur, at):
+        """翻譯塞車：把後面排隊的幾句接進來一次翻完（以前是改用又快又差的翻譯）"""
+        end = re.compile(r"[.?!。？！…]\s*$")
+        while self.llm.usable():
+            with self.tq.mutex:
+                q = self.tq.queue
+                finals = [j for j in q if j[0] == "final"]
+                if not finals or not self.llm.behind(len(finals)):
+                    break
+                j = finals[0]
+                same = lang_of(j[2], j[1], self.cfg["lang"]) == lang_of(tag, text, self.cfg["lang"])
+                if not same or len(text) + len(j[1]) > 70:
+                    break
+                while q.popleft() is not j:
+                    pass
+            zh = self.cfg["target"] == "ko"
+            text = text.rstrip() + ("" if end.search(text) else "。" if zh else ".") + ("" if zh else " ") + j[1]
+            dur += j[3]
+            at = (at[0] if at else j[4][0], j[4][1]) if j[4] else None
+        return text, dur, at
+
     def _filler(self, orig, zh) -> bool:
         """「응」「음」「아」這種應聲：不佔字幕，免得蓋掉前一句（紀錄照樣有）。前一句是問句時可能是回答，照常顯示"""
         core = lambda s: re.sub(r"[\W_]+", "", s)
@@ -342,15 +367,18 @@ class Controller:
                 self._live_shown = True
         if not live:
             ko = self.gem.translate(body, "zh", 1.5 if self.cfg["video"] else 2.5 if self.llm.ok else 6)
-        if not ko and self.llm.ok:
+        if not ko and self.llm.usable():
+            if live and not self.llm.ok:
+                return None
             if live and saving(self.cfg):
                 return None
-            ko = None if not live and self.llm.behind(waiting()) else self.llm.translate_ko(body, pats, show, self.flow.context(self._joined))
+            work = lambda: self.llm.translate_ko(body, pats, show, self.flow.context(self._joined))
+            ko = work() if live else self.llm.sure(work, self._alive_now())
             if live and not ko:
                 return None
             if ko == "":  # 聽錯成沒意義的話：不顯示
                 return text, ""
-        if not ko and tr:
+        if not ko and tr and not self.llm.usable():  # 有大模型就不用一般翻譯頂替：看不懂的字幕不如不顯示
             ko = zhko.clean(tr.translate_ko(body, pats), body)
         if not ko:
             return text, ""
@@ -406,6 +434,8 @@ class Controller:
                             if any(j[0] == "final" for j in list(self.tq.queue)):
                                 raise InterruptedError
                         zh = self.llm.translate(text, lang, terms, stop, self.flow.context())
+                    elif self.llm.usable():
+                        continue  # 還在載入：不要先拿很差的翻譯出來
                     else:
                         zh = self._nllb(tr, text, lang, terms)
                     if not zh:
@@ -417,6 +447,8 @@ class Controller:
                         self._live_shown, self._live_len = True, len(zh)
                 else:
                     _, text, tag, dur, at = job
+                    if lang_of(tag, text, self.cfg["lang"]) != "zh" or self.cfg["target"] == "ko":
+                        text, dur, at = self._more(text, tag, dur, at)
                     gap = at[0] - self._end if at and self._end is not None else None
                     self._end = at[1] if at and at[1] > at[0] else None
                     tr = self.trans
@@ -448,11 +480,11 @@ class Controller:
                                 return  # 畫面上已經有更長的半句：不要縮回去重新長
                             self.b.live.emit(o, t)
                             self._live_shown = True
-                        waiting = sum(j[0] == "final" for j in list(self.tq.queue))
-                        behind = self.llm.ok and self.llm.behind(waiting)  # 塞車時先用快的
-                        zh = None if behind else self.llm.translate(text, lang, terms, partial, self.flow.context(joined))
-                        if zh is None:
+                        ctx = self.flow.context(joined)
+                        zh = self.llm.sure(lambda: self.llm.translate(text, lang, terms, partial, ctx), self._alive_now()) if self.llm.usable() else None
+                        if zh is None and not self.llm.usable():  # 沒有大模型可用時才用一般翻譯
                             zh = self._nllb(tr, text, lang, terms)
+                        zh = zh or ""
                     if lang == "zh":
                         zh = glossary.zh_names(hear.fix(s2t.convert(text if self.cfg["lang"] == "yue" else s2t.mandarin(text)), hear.words(self.cfg["glossary"])), terms)
                     elif zh and self.source() == "audio":
@@ -734,6 +766,9 @@ class Panel(QWidget):
         spk = QCheckBox("不同人接著講話時自動拆句", checked=cfg["split_spk"])
         spk.toggled.connect(lambda x: self.set_restart("split_spk", x))
         gl.addWidget(spk)
+        near = QCheckBox("略過旁邊小聲的碎語（只翻主要講話的人）", checked=cfg["near"])
+        near.toggled.connect(lambda x: self.set_restart("near", x))
+        gl.addWidget(near)
         row = QHBoxLayout()
         row.addWidget(QLabel("翻譯模型"))
         mt = QComboBox()

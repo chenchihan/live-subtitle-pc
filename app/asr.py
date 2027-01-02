@@ -60,6 +60,7 @@ class Leveler:
     def __init__(self):
         self.lv = 0.1
         self.g = 1.0
+        self.floor = 0.0  # 剛剛講話的人的音量 × 0.2：比這個還小聲的碎語不跟著放大
 
     def __call__(self, x):
         rms = float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
@@ -67,7 +68,7 @@ class Leveler:
         if rms > self.lv:
             self.lv += (rms - self.lv) * 0.8
         else:
-            self.lv += (max(rms, 0.004) - self.lv) * 0.2
+            self.lv += (max(rms, 0.004, self.floor) - self.lv) * 0.2
         g = min(10.0, max(1.0, 0.06 / max(self.lv, 1e-4)))
         g0, self.g = self.g, g
         if g0 < 1.01 and g < 1.01:
@@ -75,9 +76,61 @@ class Leveler:
         return np.clip(x * np.linspace(g0, g, len(x)), -1.0, 1.0).astype(np.float32)  # 平滑過渡，不產生雜音
 
 
+class Near:
+    """分辨「正在講話的人」和旁邊小聲的碎語：和最近講話的人比音量，小很多（約 1/5 以下）的就不要。
+    整場都很小聲時沒有比較對象，照樣收"""
+    FAR = 0.2
+
+    def __init__(self):
+        self.past = deque()  # [(時間, 音量)] 最近 15 秒收下的話
+
+    @staticmethod
+    def frames(x):
+        """每 30 毫秒的音量，前後抹平約 0.2 秒，音節之間的空隙才不會算成小聲"""
+        n = len(x) // 480
+        if n < 1:
+            return np.zeros(0)
+        e = (x[:n * 480].reshape(n, 480) ** 2).mean(1)
+        return np.sqrt(np.convolve(e, np.ones(7) / 7, "same")) if n >= 7 else np.sqrt(np.full(n, e.mean()))
+
+    def ref(self, now) -> float:
+        while self.past and now - self.past[0][0] > 15:
+            self.past.popleft()
+        past = [v for _, v in list(self.past)]
+        return float(np.median(past)) if past else 0.0
+
+    def __call__(self, raw, x, now):
+        """raw：原本的聲音；x：放大過、要拿去辨識的（同樣長）。回傳（處理好的 x 或 None＝整段都是碎語, 音量）"""
+        f = self.frames(raw)
+        if not len(f):
+            return x, 0.0
+        top, ref = float(np.percentile(f, 90)), self.ref(now)
+        if top < ref * self.FAR:
+            return None, top
+        # 同一段裡面：連續 0.45 秒以上都遠比主要的聲音小，是話和話中間夾到的碎語，消掉
+        low = f < max(top, min(ref, top * 2)) * self.FAR * 0.8
+        y, i = None, 0
+        while i < len(low):
+            j = i
+            while j < len(low) and low[j]:
+                j += 1
+            if j - i >= 15:
+                y = x.copy() if y is None else y
+                a, b = (i + 3) * 480 if i else 0, (j - 3) * 480 if j < len(low) else len(x)  # 前後留一點，不切到尾音
+                y[a:b] = 0
+            i = j + 1
+        return (x if y is None else y), top
+
+    def add(self, at, loud):
+        """真的聽到話才拿來當比較對象（爆炸聲、音效不算）"""
+        if loud:
+            self.past.append((at, loud))
+
+
 class Seg(np.ndarray):
     """切好的一段聲音；at＝在整段錄音裡的（開始, 結束）秒數，用來判斷和上一段隔多久"""
     at = None
+    loud = None   # （時間, 音量）：確定是講話後給 Near 當比較對象
 
     def __new__(cls, x, at=None):
         o = np.asarray(x).view(cls)
@@ -112,6 +165,7 @@ class Recognizer:
         self.level = 0.0                # 最近的音量、已辨識句數：給設定視窗顯示狀態
         self.count = 0
         self._busy = False
+        self._near = None
 
     def start(self):
         self.running = True
@@ -310,6 +364,8 @@ class Recognizer:
         threading.Thread(target=self._load_hq, daemon=True, name="asr-hq").start()
 
         level = Leveler()
+        near = self._near = Near() if self.cfg.get("near", True) and not taigi else None
+        rawh = np.zeros(0, dtype=np.float32)  # 沒放大的聲音，和 hist 一一對應，用來比大小聲
         hist, base, last_end = np.zeros(0, dtype=np.float32), 0, 0  # 最近的聲音，切句時前後多留一點
         buf = np.zeros(0, dtype=np.float32)
         live = np.zeros(0, dtype=np.float32)
@@ -320,19 +376,23 @@ class Recognizer:
             try:
                 raw = self.q.get(timeout=0.2)
                 self.level = max(float(np.abs(raw).max()) if len(raw) else 0.0, self.level * 0.8)
+                if near:
+                    level.floor = near.ref((base + len(hist)) / 16000) * near.FAR * 0.7
                 chunk = level(raw)
                 last_audio = time.time()
             except queue.Empty:
                 # 對方講完就完全沒有聲音資料（只聽單一程式時常見）：補靜音，最後一句才會結束
                 if self.paused or not 0.5 < time.time() - last_audio < 2.5:
                     continue
-                chunk = np.zeros(3200, dtype=np.float32)
+                raw = chunk = np.zeros(3200, dtype=np.float32)
                 self.level = 0.0
             buf = np.concatenate([buf, chunk])
             hist = np.concatenate([hist, chunk])
+            rawh = np.concatenate([rawh, raw])
             if len(hist) > 16000 * 40:
                 base += len(hist) - 16000 * 30
                 hist = hist[-16000 * 30:]
+                rawh = rawh[-16000 * 30:]
             n = len(buf) // 512 * 512
             for i in range(0, n, 512):
                 vad.accept_waveform(buf[i:i + 512])
@@ -342,14 +402,24 @@ class Recognizer:
             while not vad.empty():
                 seg = np.array(vad.front.samples, dtype=np.float32)
                 a, n_seg = vad.front.start, len(seg)
+                loud = None
                 vad.pop()
                 # 前 0.3 秒、後 0.2 秒的真實聲音一起給辨識：開頭的子音和很短的喊話才不會被切掉
                 b, e = max(last_end, a - 4800, base), a + len(seg)
                 last_end = e
                 if not taigi and a >= base:
                     seg = hist[b - base:e - base + 3200].copy()
+                    if near:
+                        now_s = (base + len(hist)) / 16000
+                        seg, lv = near(rawh[b - base:e - base + 3200], seg, now_s)
+                        loud = (now_s, lv)
+                        if seg is None:  # 旁邊小聲的碎語：不辨識、不翻譯
+                            finished = True
+                            continue
+                seg = Seg(seg, (a / 16000, (a + n_seg) / 16000))
+                seg.loud = loud
                 with self._cv:
-                    self._segs.append(Seg(seg, (a / 16000, (a + n_seg) / 16000)))
+                    self._segs.append(seg)
                     self._cv.notify()
                 finished = True
             if finished:
@@ -368,6 +438,8 @@ class Recognizer:
                         and not self._segs and not self._busy:  # 整句優先，忙的時候先不做即時字幕
                     last_partial = now
                     t, l = decode(live)
+                    if near and len(rawh) and float(np.percentile(near.frames(rawh[-len(live):]), 90)) < near.ref((base + len(hist)) / 16000) * near.FAR:
+                        continue
                     if useful(t) and sum(2 if ord(ch) > 0x2e80 else 1 for ch in t if ch.isalnum()) >= 8:  # 太短的半句（The.／うちの？）翻不出意思
                         self.on_live(t, l)
             else:
@@ -405,7 +477,7 @@ class Recognizer:
             if skipped:
                 self.on_notice(f"電腦忙不過來，略過 {skipped} 句")
             self._busy = True
-            at = getattr(seg, "at", None)
+            at, loud = getattr(seg, "at", None), getattr(seg, "loud", None)
             if split and wait < 6 and not isinstance(seg, Part):
                 try:
                     parts = split(seg)
@@ -454,6 +526,8 @@ class Recognizer:
                     t = self.third.again(seg, t)
                 if useful(t) and (rough or not self._korean(seg)):
                     self.count += 1
+                    if loud and self._near:
+                        self._near.add(*loud)
                     self.on_final(t, l, len(seg) / 16000, at)
             except Exception as e:
                 self.on_notice(f"辨識錯誤：{e}")
