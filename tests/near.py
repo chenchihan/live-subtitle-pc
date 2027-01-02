@@ -41,6 +41,6 @@ def score(o, ref):
 for how, dbs in (("只有主要", (0,)), ("接在後面", (-24, -18, -15, -12)), ("緊接輪流", (-4, -8, -11)), ("輪流", (-8, -11))):
     for db in dbs:
         y, a, b = scene(how, db)
-        for IN, W in ((0, 7), (.16, 7), (.2, 11)):
-            asr.Near.IN, asr.Near.W = IN, W; o = run(y, IN > 0); P(how, db, IN, W, score(o, a) if "輪流" not in how else "合計字數 %.0f%%；另一人 %s" % (100 * len(n("".join(o))) / len(a + b), score(o, b)))
+        for IN, W, *F in ((0, 7), (.2, 11, .2), (.2, 11, .25)):
+            asr.Near.IN, asr.Near.W = IN, W; asr.Near.FAR = F[0] if F else .2; o = run(y, IN > 0); P(how, db, IN, W, F, score(o, a) if "輪流" not in how else "合計字數 %.0f%%；另一人 %s" % (100 * len(n("".join(o))) / len(a + b), score(o, b)))
 os._exit(0)

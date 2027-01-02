@@ -80,13 +80,13 @@ class Near:
     """分辨「正在講話的人」和旁邊小聲的碎語：和最近講話的人比音量，小很多（約 1/5 以下）的就不要。
     整場都很小聲時沒有比較對象，照樣收"""
     FAR = 0.2
-    IN, W = 0.16, 7  # 同一段裡面的門檻、抹平的長度（×30 毫秒）
+    IN, W = 0.2, 11  # 同一段裡面的門檻、抹平的長度（×30 毫秒）
 
     def __init__(self):
         self.past = deque()  # [(時間, 音量)] 最近 15 秒收下的話
 
     def frames(self, x):
-        """每 30 毫秒的音量，前後抹平約 0.2 秒，音節之間的空隙才不會算成小聲"""
+        """每 30 毫秒的音量，前後抹平約 0.3 秒，音節之間的空隙才不會算成小聲"""
         n = len(x) // 480
         if n < 1:
             return np.zeros(0)
@@ -97,7 +97,7 @@ class Near:
         while self.past and now - self.past[0][0] > 15:
             self.past.popleft()
         past = [v for _, v in list(self.past)]
-        return float(np.median(past)) if past else 0.0
+        return float(np.percentile(past, 80)) if past else 0.0  # 用偏大聲的那邊：漏掉的碎語混進來也不會把標準拉低
 
     def loud(self, raw) -> float:
         f = self.frames(raw)
