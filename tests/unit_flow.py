@@ -61,8 +61,8 @@ x.ok = False; x._idle = time.time() - 91; assert not x.usable() and x.sure(lambd
 import numpy as np
 from app.asr import Near
 N = Near(); w = lambda s, g: (np.sin(np.arange(int(s * 16000)) * .1) * g).astype("float32")
-y, lv = N(w(2, .01), w(2, .1), 1); assert y is not None and N.ref(1) == 0      # 沒人在講話：小聲也收
-N.add(1, N(w(2, .1), w(2, .1), 1)[1]); V = lambda g, t: N.far(t, N(w(1, g), w(1, .1), t)[1]); assert V(.01, 2) and not V(.03, 2)
-mix = np.concatenate([w(1, .1), w(1, .008), w(1, .1)]); y, _ = N(mix, mix, 3); assert abs(y[20000:28000]).max() == 0 and (y[:16000] == mix[:16000]).all() and (y[32000:] == mix[32000:]).all()
+y, lv = N(w(2, .01), w(2, .1)); assert y is not None and N.ref(1) == 0      # 沒人在講話：小聲也收
+N.add(1, N(w(2, .1), w(2, .1))[1]); V = lambda g, t: N.far(t, N(w(1, g), w(1, .1))[1]); assert V(.01, 2) and not V(.03, 2)
+mix = np.concatenate([w(1, .1), w(1, .008), w(1, .1)]); y, _ = N(mix, mix); assert abs(y[20000:28000]).max() == 0 and (y[:16000] == mix[:16000]).all() and (y[32000:] == mix[32000:]).all()
 assert not V(.01, 7)                                # 5 秒沒有大聲的人：小聲的照收
 print("OK 前文與半句"); os._exit(0)

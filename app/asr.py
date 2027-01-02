@@ -105,14 +105,14 @@ class Near:
         f = self.frames(raw)
         return float(np.percentile(f, 75)) if len(f) else 0.0  # 用 75%：前一個人的尾音沾到一點也不會被當成大聲
 
-    def __call__(self, raw, x, now, core=None):
+    def __call__(self, raw, x, core=None):
         """raw：原本的聲音；x：放大過、要拿去辨識的（同樣長）。core：不含前後多留的部分。回傳（處理好的 x, 音量）"""
         f = self.frames(raw)
         if not len(f):
             return x, 0.0
-        top, ref = self.loud(raw if core is None or len(core) < 480 else core), self.ref(now)
+        top = self.loud(raw if core is None or len(core) < 480 else core)
         # 同一段裡面：連續 0.45 秒以上都遠比主要的聲音小，是話和話中間夾到的碎語，消掉
-        low = f < max(top, min(ref, top * 2)) * self.IN
+        low = f < top * self.IN
         y, i = None, 0
         while i < len(low):
             j = i
@@ -426,7 +426,7 @@ class Recognizer:
                 if not taigi and a >= base:
                     seg = hist[b - base:e - base + 3200].copy()
                     if near:
-                        seg, lv = near(rawh[b - base:e - base + 3200], seg, a / 16000 + idle, rawh[a - base:a - base + n_seg])
+                        seg, lv = near(rawh[b - base:e - base + 3200], seg, rawh[a - base:a - base + n_seg])
                         loud = (a / 16000 + idle, (a + n_seg) / 16000 + idle, lv)
                 seg = Seg(seg, (a / 16000, (a + n_seg) / 16000))
                 seg.loud = loud
