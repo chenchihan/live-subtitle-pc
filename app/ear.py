@@ -55,7 +55,10 @@ def judge(first: str, auto: str, nano, sec: float) -> str:
     if nano:
         if len(_HAN.findall(nano)) > len(_HG.findall(nano)):
             return "zh"
-        return "ko" if alike(first, nano) >= 0.6 and not _HAN.search(first) else ""
+        same = alike(first, nano)
+        if len(_HG.findall(first)) <= 2:  # 只有一兩個字：很容易剛好出現在別的句子裡，反過來也要像
+            same = min(same, alike(nano, first) * 1.5)
+        return "ko" if same >= 0.6 and not _HAN.search(first) else ""
     if _HAN.search(first) or sec >= 2:
         return "zh"
     return "" if sec >= 1.4 else "ko"

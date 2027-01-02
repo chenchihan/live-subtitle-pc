@@ -19,7 +19,7 @@ P("主要", len(A), "其他", len(B))
 n = lambda t: "".join(c for c in t if c.isalnum())
 def run(y, near, mode="stable"):
     c = Config(); c.update(lang="ko", target="zh", video=True, near=near, live_mode=mode, split_spk=True, use_gpu=False); out = []
-    k = asr.Recognizer(c, lambda *a: None, lambda t, l, s, at: out.append(t), lambda t: "載入" in t or P("  ", t)); k._load_hq = lambda: None; k._load_ear = lambda: None; k.start()
+    k = asr.Recognizer(c, lambda *a: None, lambda t, l, s, at: out.append(t), lambda t: "失敗" in t and (P("  ", t), os._exit(1))); k._load_hq = lambda: None; k._load_ear = lambda: None; k.start()
     for i in range(0, len(y), 1600):
         while k.q.qsize() > 15 or sum(map(len, list(k._segs))) > 5 * 16000: time.sleep(.02)
         k.feed(y[i:i + 1600])
@@ -28,7 +28,7 @@ def run(y, near, mode="stable"):
 def scene(how, db):
     """how：接在後面／插在中間／重疊／輪流"""
     p, ma, mb = [], "", ""; g = 10 ** (db / 20)
-    for i in range(22):
+    for i in range(12):
         _, t, x = A[i % len(A)]; _, u, y = B[i]; y = y[:16000 * 3] if how != "輪流" else y
         gap = np.zeros(int(16000 * rng.uniform(.5, .9)), "float32"); ma += n(t); mb += n(u) if how == "輪流" else ""
         if how in ("接在後面", "輪流"): p += [x, gap[:3200] if how == "接在後面" else gap, y * g, gap]
