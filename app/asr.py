@@ -106,13 +106,11 @@ class Near:
         return float(np.percentile(f, 75)) if len(f) else 0.0  # 用 75%：前一個人的尾音沾到一點也不會被當成大聲
 
     def __call__(self, raw, x, now, core=None):
-        """raw：原本的聲音；x：放大過、要拿去辨識的（同樣長）。core：不含前後多留的部分。回傳（處理好的 x 或 None＝整段都是碎語, 音量）"""
+        """raw：原本的聲音；x：放大過、要拿去辨識的（同樣長）。core：不含前後多留的部分。回傳（處理好的 x, 音量）"""
         f = self.frames(raw)
         if not len(f):
             return x, 0.0
         top, ref = self.loud(raw if core is None or len(core) < 480 else core), self.ref(now)
-        if top < ref * self.FAR:
-            return None, top
         # 同一段裡面：連續 0.45 秒以上都遠比主要的聲音小，是話和話中間夾到的碎語，消掉
         low = f < max(top, min(ref, top * 2)) * self.IN
         y, i = None, 0
@@ -127,6 +125,10 @@ class Near:
             i = j + 1
         return (x if y is None else y), top
 
+    def far(self, start, loud) -> bool:
+        """整段都是旁邊的碎語"""
+        return loud < self.ref(start) * self.FAR
+
     def add(self, at, loud):
         """真的聽到話才拿來當比較對象（爆炸聲、音效不算）"""
         if loud:
@@ -136,7 +138,7 @@ class Near:
 class Seg(np.ndarray):
     """切好的一段聲音；at＝在整段錄音裡的（開始, 結束）秒數，用來判斷和上一段隔多久"""
     at = None
-    loud = None   # （時間, 音量）：確定是講話後給 Near 當比較對象
+    loud = None   # （開始, 結束, 音量）：確定是講話後給 Near 當比較對象
 
     def __new__(cls, x, at=None):
         o = np.asarray(x).view(cls)
@@ -425,10 +427,7 @@ class Recognizer:
                     seg = hist[b - base:e - base + 3200].copy()
                     if near:
                         seg, lv = near(rawh[b - base:e - base + 3200], seg, a / 16000 + idle, rawh[a - base:a - base + n_seg])
-                        loud = ((a + n_seg) / 16000 + idle, lv)
-                        if seg is None:  # 旁邊小聲的碎語：不辨識、不翻譯
-                            finished = True
-                            continue
+                        loud = (a / 16000 + idle, (a + n_seg) / 16000 + idle, lv)
                 seg = Seg(seg, (a / 16000, (a + n_seg) / 16000))
                 seg.loud = loud
                 with self._cv:
@@ -491,6 +490,9 @@ class Recognizer:
                 self.on_notice(f"電腦忙不過來，略過 {skipped} 句")
             self._busy = True
             at, loud = getattr(seg, "at", None), getattr(seg, "loud", None)
+            if loud and self._near and self._near.far(loud[0], loud[2]):  # 旁邊小聲的碎語：不辨識、不翻譯。在這裡比，前一句一定已經確認過
+                self._busy = False
+                continue
             if split and wait < 6 and not isinstance(seg, Part):
                 try:
                     parts = split(seg)
@@ -542,7 +544,7 @@ class Recognizer:
                 if useful(t) and (rough or not self._korean(seg)):
                     self.count += 1
                     if loud and self._near:
-                        self._near.add(*loud)
+                        self._near.add(*loud[1:])
                     self.on_final(t, l, len(seg) / 16000, at)
             except Exception as e:
                 self.on_notice(f"辨識錯誤：{e}")
